@@ -2,6 +2,7 @@ package dev.kc4ca.doomshared.session
 
 import android.content.Context
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -25,6 +26,10 @@ object SessionRepository {
     )
 
     private val sessions = ConcurrentHashMap<String, Entry>()
+
+    /** Injectable clock — tests control time to exercise the sweep/expiry path. */
+    @VisibleForTesting
+    internal var clock: () -> Long = System::currentTimeMillis
 
     fun put(session: ShareSession, stage: SessionStage = SessionStage.PREPARING) {
         sweep()
@@ -70,7 +75,7 @@ object SessionRepository {
 
     /** Drop expired non-terminal sessions. Never touches terminal ones (they self-expire on read). */
     private fun sweep() {
-        val cutoff = System.currentTimeMillis() - MAX_AGE_MS
+        val cutoff = clock() - MAX_AGE_MS
         sessions.entries.removeIf { (_, e) ->
             !isTerminal(e.stage) && e.session.startedAt < cutoff
         }

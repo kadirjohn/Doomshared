@@ -10,8 +10,6 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import dev.kc4ca.doomshared.copy.ShareCopyManager
-import dev.kc4ca.doomshared.session.CaptureKind
-import dev.kc4ca.doomshared.session.MediaIdentity
 import dev.kc4ca.doomshared.session.SessionRepository
 import dev.kc4ca.doomshared.session.SessionStage
 import dev.kc4ca.doomshared.session.ShareSession
@@ -37,8 +35,8 @@ class ShareFlowActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val event = parseEvent(intent)
-        if (event == null) {
+        val session = EventParser.parse(intent)
+        if (session == null) {
             Log.w(TAG, "invalid module event; finishing without action")
             finish()
             return
@@ -46,83 +44,33 @@ class ShareFlowActivity : Activity() {
 
         // Idempotent registration — duplicate deliveries of the same session id
         // never create a second session nor duplicate the chooser.
-        if (SessionRepository.get(event.session.id) != null) {
-            Log.i(TAG, "duplicate session event ${event.session.id}; ignoring")
+        if (SessionRepository.get(session.id) != null) {
+            Log.i(TAG, "duplicate session event ${session.id}; ignoring")
             finish()
             return
         }
-        SessionRepository.put(event.session, SessionStage.PREPARING)
+        SessionRepository.put(session, SessionStage.PREPARING)
 
-        prepareCopyAndShare(event)
-    }
-
-    // ---------------------------------------------------------------- event
-
-    data class ModuleEvent(val session: ShareSession)
-
-    private fun parseEvent(intent: Intent?): ModuleEvent? {
-        if (intent?.action != Broadcasts.ACTION_SHARE_STARTED) return null
-
-        val sessionId = intent.getStringExtra(Broadcasts.EXTRA_SESSION_ID)
-            ?: return null
-        val uriString = intent.getStringExtra(Broadcasts.EXTRA_SOURCE_URI)
-            ?: return null
-        val mime = intent.getStringExtra(Broadcasts.EXTRA_MIME)
-            ?: return null
-        val kindStr = intent.getStringExtra(Broadcasts.EXTRA_KIND)
-            ?: return null
-        val userHash = intent.getIntExtra(Broadcasts.EXTRA_USER_HASH, Int.MIN_VALUE)
-        if (userHash == Int.MIN_VALUE) return null
-
-        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
-        if (uri.scheme != "content") return null
-
-        val kind = when (kindStr) {
-            "screenshot" -> CaptureKind.SCREENSHOT
-            "recording" -> CaptureKind.SCREEN_RECORDING
-            else -> return null
-        }
-
-        // content://media/external/video/media/12        → volume "external"
-        // content://media/external_primary/…              → "external_primary"
-        val volume = uri.pathSegments.firstOrNull { seg ->
-            seg != "video" && seg != "images" && seg != "media"
-        } ?: "external"
-
-        val identity = MediaIdentity(
-            uri = uri,
-            userHash = userHash,
-            volume = volume,
-            mimeType = mime,
-        )
-
-        return ModuleEvent(
-            ShareSession(
-                id = sessionId,
-                source = identity,
-                kind = kind,
-                startedAt = System.currentTimeMillis(),
-            ),
-        )
+        prepareCopyAndShare(session)
     }
 
     // ------------------------------------------------------- copy + chooser
 
-    private fun prepareCopyAndShare(event: ModuleEvent) {
+    private fun prepareCopyAndShare(session: ShareSession) {
         val copyManager = ShareCopyManager(this)
-        val copy = copyManager.prepare(event.session.id, event.session.source)
+        val copy = copyManager.prepare(session.id, session.source)
 
         if (copy == null) {
             // Copy failed: share the ORIGINAL uri with a plain chooser, no callback.
             // Source stays; user experience unchanged.
-            SessionRepository.advance(event.session.id, SessionStage.ABORTED_COPY)
-            Log.w(TAG, "copy failed for ${event.session.id}; plain share fallback")
-            shareOriginal(event.session.source.uri, event.session.source.mimeType)
+            SessionRepository.advance(session.id, SessionStage.ABORTED_COPY)
+            Log.w(TAG, "copy failed for ${session.id}; plain share fallback")
+            shareOriginal(session.source.uri, session.source.mimeType)
             finish()
             return
         }
 
-        SessionRepository.advance(event.session.id, SessionStage.AWAITING_TARGET)
+        SessionRepository.advance(session.id, SessionStage.AWAITING_TARGET)
 
         val send = Intent(Intent.ACTION_SEND).apply {
             type = copy.mime
@@ -135,12 +83,12 @@ class ShareFlowActivity : Activity() {
             // The official chosen-component callback — our positive-target signal.
             putExtra(
                 Intent.EXTRA_CHOSEN_COMPONENT_INTENT_SENDER,
-                ShareResultReceiver.pendingIntent(this@ShareFlowActivity, event.session.id).intentSender,
+                ShareResultReceiver.pendingIntent(this@ShareFlowActivity, session.id).intentSender,
             )
         }
 
         startActivity(chooser)
-        Log.i(TAG, "chooser opened for ${event.session.id}")
+        Log.i(TAG, "chooser opened for ${session.id}")
         finish()
     }
 

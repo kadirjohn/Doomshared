@@ -44,20 +44,8 @@ class SourceDeleter(private val context: Context) {
         val row = queryRow(identity.uri)
             ?: return Result.Rejected("MediaStore row for ${identity.uri} not found")
 
-        // Volume match guard — the URI encodes the volume; identity.volume came
-        // from the same URI at session creation, so a mismatch means someone
-        // handed us a doctored event → reject.
-        identity.volume?.let { expected ->
-            if (!identity.uri.toString().contains("/$expected/") &&
-                !(expected == "external" && identity.uri.toString().contains("/external/"))
-            ) {
-                return Result.Rejected("volume mismatch: expected $expected, uri=${identity.uri}")
-            }
-        }
-
-        if (identity.userHash != android.os.Process.myUserHandle().hashCode()) {
-            return Result.Rejected("cross-profile identity: ${identity.userHash} ≠ current user")
-        }
+        validateIdentity(identity, android.os.Process.myUserHandle().hashCode())
+            ?.let { return Result.Rejected(it) }
 
         // MANAGE_MEDIA granted → direct delete allowed without dialog.
         val canManage = Build.VERSION.SDK_INT >= 30 && MediaStore.canManageMedia(context)
@@ -128,5 +116,33 @@ class SourceDeleter(private val context: Context) {
 
     companion object {
         private const val TAG = "Doomshared.Delete"
+
+        /**
+         * Pure identity guard — no Context needed, unit-testable.
+         *
+         * Returns null when the identity is safe to act on, or the rejection
+         * reason otherwise. Conditions and their order are identical to the
+         * former inline checks:
+         *
+         *  1. Volume match — the URI encodes the volume; identity.volume came
+         *     from the same URI at session creation, so a mismatch means someone
+         *     handed us a doctored event → reject. A null volume skips this check.
+         *  2. Cross-profile — the item must belong to the current user.
+         */
+        fun validateIdentity(identity: MediaIdentity, currentUserHash: Int): String? {
+            identity.volume?.let { expected ->
+                if (!identity.uri.toString().contains("/$expected/") &&
+                    !(expected == "external" && identity.uri.toString().contains("/external/"))
+                ) {
+                    return "volume mismatch: expected $expected, uri=${identity.uri}"
+                }
+            }
+
+            if (identity.userHash != currentUserHash) {
+                return "cross-profile identity: ${identity.userHash} ≠ current user"
+            }
+
+            return null
+        }
     }
 }
