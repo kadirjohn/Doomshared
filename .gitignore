@@ -9,3 +9,4 @@ local.properties
 captures/
 .kotlin/
 reference-apks/
+.gsd/
