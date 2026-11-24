@@ -70,17 +70,35 @@ class DoomsharedModule : XposedModule() {
      */
     private fun hookSystemUiShare() {
         try {
-            val contextClass = Class.forName("android.content.Context")
             var count = 0
-            for (m in contextClass.declaredMethods) {
-                if (m.name != "startActivity" && m.name != "startActivityAsUser") continue
-                val types = m.parameterTypes
-                if (types.isEmpty() || types[0] != Intent::class.java) continue
-                runCatching { hook(m).intercept(StartActivityHooker) }
-                    .onSuccess { count++ }
-                    .onFailure { log(LOG_WARN, LOG_TAG, "hook Context.${m.name} failed: ${it.message}") }
+
+            // Hook the CONCRETE framework classes that own startActivity
+            // implementations on this device (verified via dexdump of
+            // /system/framework/framework.jar on the target ROM):
+            //   android.app.Activity        — screenshot preview fires Share here
+            //   android.app.ContextImpl     — any SystemUI context calls
+            //   android.content.ContextWrapper — wrapper contexts if used
+            // Context itself is abstract (no code to hook) — hooking its
+            // declaration does nothing, which is why v0.1.0 never fired.
+            val targets = listOf(
+                "android.app.Activity",
+                "android.app.ContextImpl",
+                "android.content.ContextWrapper",
+            )
+            for (clsName in targets) {
+                val cls = runCatching { Class.forName(clsName) }.getOrNull() ?: continue
+                for (m in cls.declaredMethods) {
+                    if (m.name != "startActivity" && m.name != "startActivityAsUser") continue
+                    val types = m.parameterTypes
+                    if (types.isEmpty() || types[0] != Intent::class.java) continue
+                    runCatching { hook(m).intercept(StartActivityHooker) }
+                        .onSuccess { count++ }
+                        .onFailure {
+                            log(LOG_WARN, LOG_TAG, "hook $clsName.${m.name} failed: ${it.message}")
+                        }
+                }
             }
-            log(LOG_INFO, LOG_TAG, "SystemUI Context.startActivity hooks landed: $count")
+            log(LOG_INFO, LOG_TAG, "SystemUI startActivity hooks landed: $count (Activity+ContextImpl+ContextWrapper)")
 
             // Heartbeat: mark hook-active in the shared remote prefs so the
             // settings screen can show live module status.
