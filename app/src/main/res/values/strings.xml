@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Doomshared</string>
+    <string name="xposed_description">Ekran görüntüsü ve ekran kaydı paylaşıldıktan sonra kaynak dosyayı temizler</string>
+
+    <!-- Bubble -->
+    <string name="bubble_hint">Paylaşımı bitirdiysen silmek için basılı tut</string>
+    <string name="bubble_hint_video">Videou bitirdiysen silmek için basılı tut</string>
+    <string name="bubble_delete_done">Kaynak dosya silindi</string>
+    <string name="bubble_delete_failed">Silme başarısız — kaynak korundu</string>
+    <string name="bubble_delete_running">Siliniyor…</string>
+    <string name="bubble_content_desc">Doomshared silme onayı</string>
+    <string name="bubble_close_desc">Kapat ve dosyayı koru</string>
+
+    <!-- Notification fallback -->
+    <string name="notif_channel_verify">Silme onayı</string>
+    <string name="notif_verify_title">Paylaşım tamamlandı</string>
+    <string name="notif_verify_text">Kaynağı silmek için dokun ve onayla</string>
+    <string name="notif_verify_action_delete">Sil</string>
+    <string name="notif_verify_action_keep">Koru</string>
+    <string name="notif_delete_done_title">Kaynak silindi</string>
+    <string name="notif_delete_failed_title">Silme başarısız</string>
+    <string name="notif_delete_failed_text">Kaynak dosya korundu</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Doomshared</string>
+    <string name="settings_subtitle">Paylaş sonrası kaynak temizliği</string>
+    <string name="settings_manuel_section">Manuel mod</string>
+    <string name="settings_auto_section">Otomatik mod</string>
+    <string name="settings_enable_bubble">Silme balonu</string>
+    <string name="settings_enable_bubble_sub">Hedef açılınca basılı tutarak silme onayı göster</string>
+    <string name="settings_auto_screenshot">Ekran görüntülerini otomatik sil</string>
+    <string name="settings_auto_screenshot_sub">Hedef açıldığında onaysız kalıcı silme</string>
+    <string name="settings_auto_video">Ekran kayıtlarını otomatik sil</string>
+    <string name="settings_auto_video_sub">Hedef açıldığında onaysız kalıcı silme</string>
+    <string name="settings_contract">Sistem paylaşım menüsünde hedef açıldığında çalışır. Hedef uygulamada gönderimden vazgeçersen kaynak dosya silinmiş olabilir.</string>
+    <string name="settings_hold_threshold">Basılı tutma eşiği</string>
+    <string name="settings_bubble_timeout">Balon süresi</string>
+    <string name="settings_copy_keep">Paylaşım kopyasını tutma süresi</string>
+    <string name="settings_perm_section">İzinler</string>
+    <string name="settings_perm_overlay">Diğer uygulamaların üstünde göster</string>
+    <string name="settings_perm_overlay_sub">Balon için gerekli</string>
+    <string name="settings_perm_notif">Bildirimler</string>
+    <string name="settings_perm_notif_sub">Bildirim yedeği için gerekli</string>
+    <string name="settings_perm_media">Medya yönetimi</string>
+    <string name="settings_perm_media_sub">Onaysız MediaStore silme için (isteğe bağlı)</string>
+    <string name="settings_perm_granted">Verildi</string>
+    <string name="settings_perm_missing">Eksik</string>
+    <string name="settings_diagnostics">Tanılama</string>
+    <string name="settings_hook_active">Hook durumu: %1$s</string>
+    <string name="settings_hook_active_yes">aktif</string>
+    <string name="settings_hook_active_no">beklemede</string>
+    <string name="settings_module_scope">Vector kapsamına SystemUI ve IntentResolver ekli olmalı</string>
+</resources>

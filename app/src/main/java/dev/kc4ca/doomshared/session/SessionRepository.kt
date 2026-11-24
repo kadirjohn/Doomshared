@@ -1,0 +1,81 @@
+package dev.kc4ca.doomshared.session
+
+import android.content.Context
+import android.util.Log
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * In-memory session store. Single process (the app process) owns it; the module
+ * process only ever sends "share started" events with a fresh UUID it generated,
+ * so there is no shared mutable state across processes.
+ *
+ * Expiry: sessions older than [MAX_AGE_MS] without a terminal stage are dropped
+ * by [sweep] on next interaction — a stale resurrecting callback can never
+ * trigger deletion.
+ */
+object SessionRepository {
+
+    private const val TAG = "Doomshared.Session"
+    private const val MAX_AGE_MS = 10L * 60 * 1000 // 10 min
+    private const val MAX_ENTRIES = 32
+
+    data class Entry(
+        val session: ShareSession,
+        val stage: SessionStage,
+    )
+
+    private val sessions = ConcurrentHashMap<String, Entry>()
+
+    fun put(session: ShareSession, stage: SessionStage = SessionStage.PREPARING) {
+        sweep()
+        sessions[session.id] = Entry(session, stage)
+        // Bounded growth: drop oldest non-terminal entries beyond capacity.
+        if (sessions.size > MAX_ENTRIES) {
+            sessions.entries.sortedBy { it.value.session.startedAt }
+                .take(sessions.size - MAX_ENTRIES)
+                .forEach { (k, v) ->
+                    if (!isTerminal(v.stage)) sessions.remove(k)
+                }
+        }
+        Log.d(TAG, "put ${session.id} stage=$stage src=${session.source.uri}")
+    }
+
+    fun get(id: String): Entry? = sessions[id]
+
+    /** Advance stage with a one-way guard: terminal stages never change. */
+    fun advance(id: String, to: SessionStage): Entry? {
+        val current = sessions[id] ?: return null
+        if (isTerminal(current.stage)) {
+            Log.w(TAG, "advance($id → $to) blocked: terminal ${current.stage}")
+            return null
+        }
+        val next = current.copy(stage = to)
+        sessions[id] = next
+        Log.d(TAG, "advance $id ${current.stage} → $to")
+        return next
+    }
+
+    fun remove(id: String) {
+        sessions.remove(id)
+    }
+
+    fun isTerminal(stage: SessionStage): Boolean = when (stage) {
+        SessionStage.DELETED_VERIFIED,
+        SessionStage.DELETE_FAILED,
+        SessionStage.KEPT,
+        SessionStage.ABORTED_COPY,
+        -> true
+        else -> false
+    }
+
+    /** Drop expired non-terminal sessions. Never touches terminal ones (they self-expire on read). */
+    private fun sweep() {
+        val cutoff = System.currentTimeMillis() - MAX_AGE_MS
+        sessions.entries.removeIf { (_, e) ->
+            !isTerminal(e.stage) && e.session.startedAt < cutoff
+        }
+    }
+
+    @Suppress("unused")
+    fun clearForTesting() = sessions.clear()
+}

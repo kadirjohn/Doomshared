@@ -1,0 +1,132 @@
+package dev.kc4ca.doomshared.delete
+
+import android.content.Context
+import android.content.IntentSender
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.util.Log
+import dev.kc4ca.doomshared.session.MediaIdentity
+
+/**
+ * Permanent deletion of a verified source media item.
+ *
+ * Contract (from TEST-PLANI.md — "Silme başarılı" row):
+ *   deletion is VERIFIED — both the MediaStore row and the file are gone —
+ *   before any success is reported. On failure, source remains intact.
+ *
+ * Identity check: the exact URI + volume from the session. Name/time are never
+ * used for matching (TEST-PLANI "Dosya kimliği" rows).
+ */
+class SourceDeleter(private val context: Context) {
+
+    sealed class Result {
+        /** Both MediaStore row and file verified gone. */
+        data object VerifiedDeleted : Result()
+
+        /** Deletion ran but verification failed — success must NOT be reported. */
+        data class VerificationFailed(val reason: String) : Result()
+
+        /** Could not even attempt (row missing, permission, cross-profile). */
+        data class Rejected(val reason: String) : Result()
+
+        /**
+         * System delete-request dialog must be shown (no MANAGE_MEDIA grant).
+         * Caller launches [intentSender] with a result PendingIntent and then
+         * calls [SourceDeleter.verifyAfterDialog] on its outcome.
+         */
+        data class DialogRequired(val intentSender: IntentSender) : Result()
+    }
+
+    /** The one-way door. Mechanism only — the caller guards stage transitions. */
+    fun deletePermanently(identity: MediaIdentity): Result {
+        // Pre-check: the exact row still exists? (Also proves URI is a valid media row.)
+        val row = queryRow(identity.uri)
+            ?: return Result.Rejected("MediaStore row for ${identity.uri} not found")
+
+        // Volume match guard — the URI encodes the volume; identity.volume came
+        // from the same URI at session creation, so a mismatch means someone
+        // handed us a doctored event → reject.
+        identity.volume?.let { expected ->
+            if (!identity.uri.toString().contains("/$expected/") &&
+                !(expected == "external" && identity.uri.toString().contains("/external/"))
+            ) {
+                return Result.Rejected("volume mismatch: expected $expected, uri=${identity.uri}")
+            }
+        }
+
+        if (identity.userHash != android.os.Process.myUserHandle().hashCode()) {
+            return Result.Rejected("cross-profile identity: ${identity.userHash} ≠ current user")
+        }
+
+        // MANAGE_MEDIA granted → direct delete allowed without dialog.
+        val canManage = Build.VERSION.SDK_INT >= 30 && MediaStore.canManageMedia(context)
+        if (canManage) {
+            return deleteDirect(identity)
+        }
+
+        // Without MANAGE_MEDIA the AOSP path is the delete-request dialog.
+        return if (Build.VERSION.SDK_INT >= 30) {
+            val pi = MediaStore.createDeleteRequest(context.contentResolver, listOf(identity.uri))
+            Result.DialogRequired(pi.intentSender)
+        } else {
+            deleteDirect(identity)
+        }
+    }
+
+    private fun deleteDirect(identity: MediaIdentity): Result {
+        return try {
+            val deleted = context.contentResolver.delete(identity.uri, null, null)
+            if (deleted != 1) {
+                return Result.VerificationFailed("delete returned $deleted rows")
+            }
+            verifyGone(identity)
+        } catch (t: Throwable) {
+            Log.w(TAG, "direct delete failed: ${t.message}")
+            Result.VerificationFailed("direct delete failed: ${t.message}")
+        }
+    }
+
+    /** After the system delete dialog returns, verify the item is truly gone. */
+    fun verifyAfterDialog(identity: MediaIdentity): Result = verifyGone(identity)
+
+    private fun verifyGone(identity: MediaIdentity): Result {
+        // Row must be gone from MediaStore…
+        if (queryRow(identity.uri) != null) {
+            return Result.VerificationFailed("MediaStore row still present")
+        }
+
+        // …and the file must be unopenable.
+        val openable = runCatching {
+            context.contentResolver.openFileDescriptor(identity.uri, "r")?.use { true } ?: false
+        }.getOrDefault(false)
+        if (openable) return Result.VerificationFailed("source file still openable after delete")
+
+        Log.i(TAG, "verified permanent deletion of ${identity.uri}")
+        return Result.VerifiedDeleted
+    }
+
+    private fun queryRow(uri: Uri): RowInfo? {
+        return runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.MIME_TYPE,
+                    MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+                ),
+                null, null, null,
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    RowInfo(id = c.getLong(0), mime = c.getString(1), owner = c.getString(2))
+                } else null
+            }
+        }.getOrNull()
+    }
+
+    data class RowInfo(val id: Long, val mime: String?, val owner: String?)
+
+    companion object {
+        private const val TAG = "Doomshared.Delete"
+    }
+}

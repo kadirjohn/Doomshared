@@ -1,0 +1,11 @@
+info/
+.DS_Store
+.planning/
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+captures/
+.kotlin/
+reference-apks/

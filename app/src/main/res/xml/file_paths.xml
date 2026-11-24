@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Temp share copies live in cacheDir/share/; authority registered in code -->
+    <cache-path name="share" path="share/" />
+</paths>
