@@ -4,13 +4,19 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * App-side settings, read by app components. The module reads its own remote
- * preferences via libxposed; shared keys are kept in sync names.
+ * App-side settings.
+ *
+ * Storage: a normal SharedPreferences file whose NAME matches what the module
+ * opens with XposedInterface.getRemotePreferences — on libxposed frameworks the
+ * app-side file "doomshared_remote" is mirrored to the module at runtime, so
+ * the module reads live values without any binder plumbing of ours.
+ *
+ * App components read via [get]; the hook never writes (single writer: app).
  */
 class Prefs private constructor(ctx: Context) {
 
     private val sp: SharedPreferences =
-        ctx.getSharedPreferences("doomshared", Context.MODE_PRIVATE)
+        ctx.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
     /** Manual mode: bubble shown after target opens. Default ON. */
     var bubbleManualMode: Boolean
@@ -47,20 +53,23 @@ class Prefs private constructor(ctx: Context) {
         get() = sp.getLong(KEY_HOOK_HEARTBEAT, 0)
         set(v) = sp.edit().putLong(KEY_HOOK_HEARTBEAT, v).apply()
 
-    /** Whether module confirmed hook installed (any of SystemUI/Resolver). */
+    /** Whether module confirmed hook installed (module writes via remote prefs). */
     var hookActive: Boolean
         get() = sp.getBoolean(KEY_HOOK_ACTIVE, false)
         set(v) = sp.edit().putBoolean(KEY_HOOK_ACTIVE, v).apply()
 
     companion object {
-        private const val KEY_BUBBLE = "bubble_manual_mode"
-        private const val KEY_AUTO_SCREENSHOT = "auto_screenshots"
-        private const val KEY_AUTO_VIDEO = "auto_recordings"
-        private const val KEY_HOLD_MS = "hold_threshold_ms"
-        private const val KEY_BUBBLE_TIMEOUT_MS = "bubble_timeout_ms"
-        private const val KEY_COPY_KEEP_MS = "copy_keep_ms"
-        private const val KEY_HOOK_HEARTBEAT = "hook_heartbeat"
-        private const val KEY_HOOK_ACTIVE = "hook_active"
+        /** MUST match the name the module opens with getRemotePreferences. */
+        const val FILE_NAME = "doomshared_remote"
+
+        const val KEY_BUBBLE = "bubble_manual_mode"
+        const val KEY_AUTO_SCREENSHOT = "auto_screenshots"
+        const val KEY_AUTO_VIDEO = "auto_recordings"
+        const val KEY_HOLD_MS = "hold_threshold_ms"
+        const val KEY_BUBBLE_TIMEOUT_MS = "bubble_timeout_ms"
+        const val KEY_COPY_KEEP_MS = "copy_keep_ms"
+        const val KEY_HOOK_HEARTBEAT = "hook_heartbeat"
+        const val KEY_HOOK_ACTIVE = "hook_active"
 
         @Volatile private var instance: Prefs? = null
 

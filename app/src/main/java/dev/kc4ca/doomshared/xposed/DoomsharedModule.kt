@@ -36,6 +36,11 @@ class DoomsharedModule : XposedModule() {
         )
     }
 
+    /** Live app settings, mirrored through the libxposed remote-prefs bridge. */
+    private fun remotePrefs() = runCatching {
+        getRemotePreferences(dev.kc4ca.doomshared.settings.Prefs.FILE_NAME)
+    }.getOrNull()
+
     override fun onPackageLoaded(param: PackageLoadedParam) {
         super.onPackageLoaded(param)
         when (param.getPackageName()) {
@@ -76,6 +81,16 @@ class DoomsharedModule : XposedModule() {
                     .onFailure { log(LOG_WARN, LOG_TAG, "hook Context.${m.name} failed: ${it.message}") }
             }
             log(LOG_INFO, LOG_TAG, "SystemUI Context.startActivity hooks landed: $count")
+
+            // Heartbeat: mark hook-active in the shared remote prefs so the
+            // settings screen can show live module status.
+            remotePrefs()?.edit()
+                ?.putBoolean(dev.kc4ca.doomshared.settings.Prefs.KEY_HOOK_ACTIVE, count > 0)
+                ?.putLong(
+                    dev.kc4ca.doomshared.settings.Prefs.KEY_HOOK_HEARTBEAT,
+                    System.currentTimeMillis(),
+                )
+                ?.apply()
         } catch (t: Throwable) {
             log(LOG_ERROR, LOG_TAG, "SystemUI hook setup failed: ${t.message}")
         }

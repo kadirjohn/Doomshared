@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import dev.kc4ca.doomshared.copy.CopyProbe
 import dev.kc4ca.doomshared.settings.Prefs
 import dev.kc4ca.doomshared.session.SessionRepository
 import dev.kc4ca.doomshared.session.SessionStage
@@ -56,8 +57,16 @@ class ShareResultReceiverReceiver : BroadcastReceiver() {
         }
 
         if (auto) {
-            // Auto mode: deletion contract = target opened + copy ready.
-            // Copy existence already guaranteed by AWAITING_TARGET stage.
+            // Auto mode contract (TEST-PLANI): target opened + temp copy ready.
+            // The stage graph already guarantees AWAITING_TARGET was reached
+            // (copy prepared); double-check the file still exists so a swept
+            // or crashed copy can never allow an unshielded deletion.
+            val copyReady = CopyProbe.existsFor(context, sessionId)
+            if (!copyReady) {
+                Log.w(TAG, "auto mode: temp copy missing for $sessionId; keeping source")
+                SessionRepository.advance(sessionId, SessionStage.KEPT)
+                return
+            }
             Log.i(TAG, "auto mode: requesting deletion for $sessionId")
             when (val attempt = dev.kc4ca.doomshared.delete.DeletionCoordinator.request(context, sessionId)) {
                 is dev.kc4ca.doomshared.delete.DeletionCoordinator.Attempt.DoneVerified ->

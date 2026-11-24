@@ -123,7 +123,6 @@ class ShareFlowActivity : Activity() {
         }
 
         SessionRepository.advance(event.session.id, SessionStage.AWAITING_TARGET)
-        SessionRepository.put(event.session, SessionStage.AWAITING_TARGET)
 
         val send = Intent(Intent.ACTION_SEND).apply {
             type = copy.mime
