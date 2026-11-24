@@ -7,11 +7,19 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
- * Pure-JVM tests for the in-memory session store. android.util.Log is stubbed
- * by AGP's isReturnDefaultValues, so no Robolectric needed here.
+ * In-memory session store behavior: one-way stage guard, sweep expiry under
+ * a controllable clock, and bounded-capacity eviction.
+ *
+ * Robolectric (not plain JUnit) because ShareSession carries a real Uri and
+ * android.util.Log calls must not throw.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class SessionRepositoryTest {
 
     private var fakeNow = 0L
