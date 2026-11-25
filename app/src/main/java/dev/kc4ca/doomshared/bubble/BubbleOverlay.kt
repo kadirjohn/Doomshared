@@ -293,7 +293,15 @@ internal class BubbleOverlay(
 
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     panel.cancelHold()
-                    if (movedFar) startPhysics() else persistCurrentPosition()
+                    when {
+                        // TEST-PLANI "Kapatma alanına sürükleme" — drag-and-
+                        // release inside the top dismiss zone closes the
+                        // bubble; the source is ALWAYS kept on this path.
+                        movedFar && insideDismissZone(ev.rawY) -> dismiss()
+
+                        movedFar -> startPhysics()
+                        else -> persistCurrentPosition()
+                    }
                     scheduleAutoDismiss(Prefs.get(context).bubbleTimeoutMs)
                     lastMoveTime = 0L
                     true
@@ -308,6 +316,22 @@ internal class BubbleOverlay(
         val view = panel ?: return
         params.y = y.coerceIn(0, bottomLimit(view))
         runCatching { wm.updateViewLayout(view, params) }
+    }
+
+    /**
+     * Top dismiss zone (TEST-PLANI drag-to-close): the top status-bar band.
+     * Release there closes the bubble and keeps the source.
+     */
+    private fun insideDismissZone(rawY: Float): Boolean =
+        rawY <= dismissZoneHeightPx()
+
+    private fun dismissZoneHeightPx(): Float {
+        val dm = resources.displayMetrics
+        val statusBar = runCatching {
+            @Suppress("DEPRECATION")
+            dm.heightPixels * 0.03f + 24f * dm.density
+        }.getOrDefault(48f * dm.density)
+        return statusBar
     }
 
     // ------------------------------------------------------------- physics
