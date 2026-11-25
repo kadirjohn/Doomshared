@@ -3,13 +3,17 @@ package dev.kc4ca.doomshared.settings
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.os.Bundle
 import android.net.Uri
 import android.os.Build
-import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,48 +21,79 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Slider
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.SettingsApplications
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Timelapse
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.ZoomOutMap
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
+
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.Surface
-import androidx.compose.material3.MaterialTheme as MT
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.kc4ca.doomshared.R
-import dev.kc4ca.doomshared.bubble.BubbleController
+import dev.kc4ca.doomshared.bubble.HoldPanelView
+import kotlinx.coroutines.launch
 
 class SettingsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         requestEssentialPermissionsIfNeeded()
-        setContent { SettingsScreen() }
+        setContent { DoomsharedTheme { SettingsScreen() } }
     }
 
     override fun onPause() {
@@ -95,320 +130,719 @@ class SettingsActivity : ComponentActivity() {
     }
 }
 
+/** The four copy-keep options (redesign A6). */
+val COPY_KEEP_OPTIONS = longArrayOf(30_000, 60_000, 300_000, 900_000)
+
+/** One-time migration: snap a legacy slider value to the nearest option. */
+fun snapCopyKeep(ms: Long): Long =
+    COPY_KEEP_OPTIONS.minBy { kotlin.math.abs(it - ms) }
+
+/** Value formats on slider rows. */
+enum class SliderFormats { MS, SECONDS, PERCENT }
+
+fun formatSlider(value: Float, format: SliderFormats): String = when (format) {
+    SliderFormats.MS -> "${value.toInt()} ms"
+    SliderFormats.SECONDS -> {
+        val s = value / 1000f
+        if (s >= 60f && s.rem(60f) == 0f) "${s.toInt() / 60} dk" else "${s.toInt()} sn"
+    }
+    SliderFormats.PERCENT -> "%${value.toInt()}"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen() {
     val ctx = LocalContext.current
     val prefs = remember { Prefs.get(ctx) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(
+        androidx.compose.material3.rememberTopAppBarState(),
+    )
 
+    // ---------------------------------------------------- state
     var bubbleMode by remember { mutableStateOf(prefs.bubbleManualMode) }
     var autoScreens by remember { mutableStateOf(prefs.autoScreenshots) }
     var autoVideo by remember { mutableStateOf(prefs.autoRecordings) }
     var holdMs by remember { mutableStateOf(prefs.holdThresholdMs.toFloat()) }
     var bubbleTimeout by remember { mutableStateOf(prefs.bubbleTimeoutMs.toFloat()) }
-    var copyKeep by remember { mutableStateOf(prefs.copyKeepMs.toFloat()) }
     var panelScale by remember { mutableStateOf(prefs.panelScalePercent) }
     var iconScale by remember { mutableStateOf(prefs.iconScalePercent) }
+    var copyKeepMs by remember { mutableStateOf(snapCopyKeep(prefs.copyKeepMs)) }
 
-    // SystemUI restart button state (handoff §2)
+    // ⋮ menu (hoisted here, not global)
+    var menuOpen by remember { mutableStateOf(false) }
+
+    // Restart via menu or status card
     var restartBusy by remember { mutableStateOf(false) }
-    var restartResult by remember { mutableStateOf<String?>(null) }
 
-    var overlayGranted by remember { mutableStateOf(BubbleController.canDrawOverlays(ctx)) }
-    var notifGranted by remember {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= 33)
-                ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-                    android.content.pm.PackageManager.PERMISSION_GRANTED
-            else true,
-        )
+    // Auto-enable confirm dialogs (A8)
+    var pendingAutoShot by remember { mutableStateOf(false) }
+    var pendingAutoVideo by remember { mutableStateOf(false) }
+
+    // Permissions re-read on every ON_RESUME (A9); hook status re-reads with it
+    var uiVersion by remember { mutableStateOf(0) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) uiVersion++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Surface(color = MT.colorScheme.background) {
+    // Hook state fresh-read per uiVersion (A2): the status card reflects the
+    // module heartbeat whenever the screen resumes — e.g. after a restart.
+    val hookActive = remember(uiVersion) { prefs.hookActive }
+    val hookHeartbeat = remember(uiVersion) { prefs.lastHookHeartbeat }
+
+    fun showSnack(msg: String) {
+        scope.launch { snackbar.showSnackbar(msg) }
+    }
+
+    fun restart() {
+        restartSystemUi(ctx) { busy, msg ->
+            restartBusy = busy
+            msg?.let { showSnack(it) }
+            if (!busy) uiVersion++ // re-read hook status after the restart
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        snackbarHost = { SnackbarHost(snackbar) },
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            LargeTopAppBar(
+                title = { Text(stringResource(R.string.settings_title)) },
+                scrollBehavior = scrollBehavior,
+                colors = TopAppBarDefaults.largeTopAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
+                actions = {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = null)
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.settings_restart_systemui)) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.RestartAlt, contentDescription = null)
+                            },
+                            onClick = {
+                                menuOpen = false
+                                restart()
+                            },
+                        )
+                    }
+                },
+            )
+        },
+    ) { inner ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(inner)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
             Text(
-                stringResource(R.string.settings_title),
-                style = MT.typography.headlineMedium,
-            )
-            Text(
                 stringResource(R.string.settings_subtitle),
-                style = MT.typography.bodyMedium,
-                color = Color.Gray,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp),
             )
 
-            // SystemUI restart control — accessible spot right under the
-            // title (handoff §2). Runs via the device's su provider.
-            Button(
-                onClick = { restartSystemUi(ctx) { busy, msg -> restartBusy = busy; restartResult = msg } },
-                enabled = !restartBusy,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (restartBusy) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(stringResource(R.string.settings_restart_systemui))
-            }
-            restartResult?.let {
-                Text(
-                    it,
-                    style = MT.typography.bodySmall,
-                    color = Color.Gray,
-                    modifier = Modifier.padding(top = 0.dp),
-                )
-            }
-
-            // Contract text — required disclosure
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MT.colorScheme.secondaryContainer,
-                ),
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.Info, contentDescription = null)
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        stringResource(R.string.settings_contract),
-                        style = MT.typography.bodySmall,
-                    )
-                }
-            }
+            HookStatusCard(
+                active = hookActive,
+                busy = restartBusy,
+                onRestart = { restart() },
+            )
 
             Section(stringResource(R.string.settings_manuel_section)) {
                 ToggleRow(
+                    icon = Icons.Rounded.TouchApp,
                     title = stringResource(R.string.settings_enable_bubble),
                     subtitle = stringResource(R.string.settings_enable_bubble_sub),
                     checked = bubbleMode,
-                ) { v ->
-                    bubbleMode = v
-                    prefs.bubbleManualMode = v
-                }
+                    onChecked = { v ->
+                        bubbleMode = v
+                        prefs.bubbleManualMode = v
+                    },
+                    isGroupFirst = true,
+                    isGroupLast = true,
+                )
             }
 
             Section(stringResource(R.string.settings_timing_section)) {
                 SliderRow(
+                    icon = Icons.Rounded.Timer,
                     title = stringResource(R.string.settings_hold_threshold),
-                    valueMs = holdMs,
-                    rangeMs = 250f..1500f,
-                    stepMs = 50f,
+                    value = holdMs,
+                    range = 250f..1500f,
+                    step = 50f,
+                    format = SliderFormats.MS,
+                    isGroupFirst = true,
+                    isGroupLast = false,
                 ) { v ->
                     holdMs = v
                     prefs.holdThresholdMs = v.toLong()
                 }
                 SliderRow(
+                    icon = Icons.Rounded.Timelapse,
                     title = stringResource(R.string.settings_bubble_timeout),
-                    valueMs = bubbleTimeout,
-                    rangeMs = 5_000f..30_000f,
-                    stepMs = 1_000f,
+                    value = bubbleTimeout,
+                    range = 5_000f..30_000f,
+                    step = 1_000f,
+                    format = SliderFormats.SECONDS,
+                    isGroupFirst = false,
+                    isGroupLast = false,
                 ) { v ->
                     bubbleTimeout = v
                     prefs.bubbleTimeoutMs = v.toLong()
                 }
-                SliderRow(
+                SegmentedItem(
+                    icon = Icons.Rounded.HourglassTop,
                     title = stringResource(R.string.settings_copy_keep),
-                    valueMs = copyKeep,
-                    rangeMs = 15_000f..300_000f,
-                    stepMs = 15_000f,
-                ) { v ->
-                    copyKeep = v
-                    prefs.copyKeepMs = v.toLong()
-                }
+                    options = COPY_KEEP_OPTIONS,
+                    selectedMs = copyKeepMs,
+                    onSelect = { ms ->
+                        copyKeepMs = ms
+                        prefs.copyKeepMs = ms
+                    },
+                )
             }
 
             Section(stringResource(R.string.settings_size_section)) {
-                PercentSliderRow(
+                SliderRow(
+                    icon = Icons.Rounded.ZoomOutMap,
                     title = stringResource(R.string.settings_panel_size),
-                    valuePercent = panelScale,
+                    value = panelScale.toFloat(),
+                    range = HoldPanelView.MIN_SCALE_PERCENT.toFloat()..
+                        HoldPanelView.MAX_SCALE_PERCENT.toFloat(),
+                    step = 5f,
+                    format = SliderFormats.PERCENT,
+                    isGroupFirst = true,
+                    isGroupLast = false,
                 ) { v ->
-                    panelScale = v
-                    prefs.panelScalePercent = v
-                    SizePreviewOverlay.update(ctx, v, iconScale)
+                    val snapped = (v.toInt() / 5) * 5
+                    panelScale = snapped
+                    prefs.panelScalePercent = snapped
+                    SizePreviewOverlay.update(ctx, snapped, iconScale)
                 }
-                PercentSliderRow(
+                SliderRow(
+                    icon = Icons.Rounded.FormatSize,
                     title = stringResource(R.string.settings_icon_size),
-                    valuePercent = iconScale,
+                    value = iconScale.toFloat(),
+                    range = HoldPanelView.MIN_SCALE_PERCENT.toFloat()..
+                        HoldPanelView.MAX_SCALE_PERCENT.toFloat(),
+                    step = 5f,
+                    format = SliderFormats.PERCENT,
+                    isGroupFirst = false,
+                    isGroupLast = true,
                 ) { v ->
-                    iconScale = v
-                    prefs.iconScalePercent = v
-                    SizePreviewOverlay.update(ctx, panelScale, v)
+                    val snapped = (v.toInt() / 5) * 5
+                    iconScale = snapped
+                    prefs.iconScalePercent = snapped
+                    SizePreviewOverlay.update(ctx, panelScale, snapped)
                 }
             }
 
             Section(stringResource(R.string.settings_auto_section)) {
                 ToggleRow(
+                    icon = Icons.Rounded.PhotoLibrary,
+                    iconError = true,
                     title = stringResource(R.string.settings_auto_screenshot),
-                    subtitle = stringResource(R.string.settings_auto_screenshot_sub),
                     checked = autoScreens,
-                ) { v ->
-                    autoScreens = v
-                    prefs.autoScreenshots = v
-                }
+                    onChecked = { v ->
+                        if (v) pendingAutoShot = true
+                        else {
+                            autoScreens = false
+                            prefs.autoScreenshots = false
+                        }
+                    },
+                    isGroupFirst = true,
+                    isGroupLast = false,
+                )
                 ToggleRow(
+                    icon = Icons.Rounded.Videocam,
+                    iconError = true,
                     title = stringResource(R.string.settings_auto_video),
-                    subtitle = stringResource(R.string.settings_auto_video_sub),
                     checked = autoVideo,
-                ) { v ->
-                    autoVideo = v
-                    prefs.autoRecordings = v
-                }
+                    onChecked = { v ->
+                        if (v) pendingAutoVideo = true
+                        else {
+                            autoVideo = false
+                            prefs.autoRecordings = false
+                        }
+                    },
+                    isGroupFirst = false,
+                    isGroupLast = true,
+                )
             }
 
-            Section(stringResource(R.string.settings_perm_section)) {
-                PermissionRow(
-                    title = stringResource(R.string.settings_perm_overlay),
-                    subtitle = when {
-                        overlayGranted -> stringResource(R.string.settings_perm_granted)
-                        else -> stringResource(R.string.settings_perm_missing)
-                    },
-                    granted = overlayGranted,
-                ) {
-                    ctx.startActivity(
-                        Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:${ctx.packageName}"),
+            PermissionsSection(version = uiVersion)
+
+            Spacer(Modifier.size(24.dp))
+        }
+    }
+
+    if (pendingAutoShot) {
+        AutoEnableDialog(
+            text = stringResource(R.string.settings_auto_dialog_text_shot),
+            onConfirm = {
+                autoScreens = true
+                prefs.autoScreenshots = true
+                pendingAutoShot = false
+            },
+            onDismiss = { pendingAutoShot = false },
+        )
+    }
+    if (pendingAutoVideo) {
+        AutoEnableDialog(
+            text = stringResource(R.string.settings_auto_dialog_text_video),
+            onConfirm = {
+                autoVideo = true
+                prefs.autoRecordings = true
+                pendingAutoVideo = false
+            },
+            onDismiss = { pendingAutoVideo = false },
+        )
+    }
+}
+
+// ------------------------------------------------------------ A2: status card
+
+@Composable
+fun HookStatusCard(active: Boolean, busy: Boolean, onRestart: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shape = RoundedCornerShape(28.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .background(
+                            MaterialTheme.colorScheme.primary,
+                            RoundedCornerShape(16.dp),
                         ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (active) Icons.Rounded.VerifiedUser else Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                     )
                 }
-                PermissionRow(
-                    title = stringResource(R.string.settings_perm_notif),
-                    subtitle = when {
-                        notifGranted -> stringResource(R.string.settings_perm_granted)
-                        else -> stringResource(R.string.settings_perm_missing)
-                    },
-                    granted = notifGranted,
-                ) {
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        (ctx as? Activity)?.requestPermissions(
-                            arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1,
-                        )
-                    }
-                }
-                PermissionRow(
-                    title = stringResource(R.string.settings_perm_media),
-                    subtitle = when {
-                        Build.VERSION.SDK_INT >= 30 && android.provider.MediaStore.canManageMedia(ctx) ->
-                            stringResource(R.string.settings_perm_granted)
-                        else -> stringResource(R.string.settings_perm_missing)
-                    },
-                    granted = Build.VERSION.SDK_INT >= 30 &&
-                        android.provider.MediaStore.canManageMedia(ctx),
-                ) {
-                    if (Build.VERSION.SDK_INT >= 30) {
-                        ctx.startActivity(
-                            Intent(
-                                android.provider.Settings.ACTION_REQUEST_MANAGE_MEDIA,
-                                Uri.parse("package:${ctx.packageName}"),
-                            ),
-                        )
-                    }
+                Column {
+                    Text(
+                        stringResource(
+                            if (active) R.string.status_active_label
+                            else R.string.status_pending_label
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        stringResource(
+                            if (active) R.string.status_active_title
+                            else R.string.status_pending_title
+                        ),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                 }
             }
 
-            Section(stringResource(R.string.settings_diagnostics)) {
+            if (!active) {
                 Text(
-                    stringResource(R.string.settings_hook_active,
-                        if (prefs.hookActive) stringResource(R.string.settings_hook_active_yes)
-                        else stringResource(R.string.settings_hook_active_no)),
-                    style = MT.typography.bodySmall,
+                    stringResource(R.string.status_pending_text),
+                    style = MaterialTheme.typography.bodySmall,
                 )
-                Text(
-                    stringResource(R.string.settings_module_scope),
-                    style = MT.typography.bodySmall,
-                    color = Color.Gray,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip(stringResource(R.string.settings_module_scope_hint_systemui))
+                    Chip(stringResource(R.string.settings_module_scope_hint_intentresolver))
+                }
+                Button(onClick = onRestart, enabled = !busy) {
+                    Text(stringResource(R.string.settings_restart_systemui))
+                }
+            } else {
+                FilledTonalButton(onClick = onRestart, enabled = !busy) {
+                    Text(stringResource(R.string.settings_restart_systemui))
+                }
             }
         }
     }
 }
+
+@Composable
+private fun Chip(text: String) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+        modifier = Modifier.height(32.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+            Text(text, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+// ------------------------------------------------------------ A4: grouped list
 
 @Composable
 fun Section(title: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MT.typography.titleMedium)
-        Card { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { content() } }
+    Column {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 32.dp, bottom = 8.dp),
+        )
+        content()
+    }
+}
+
+/** Android-16-style grouped row: 24dp outer corners, 4dp inner, 2dp gaps. */
+@Composable
+fun Item(
+    icon: ImageVector,
+    isGroupFirst: Boolean,
+    isGroupLast: Boolean,
+    modifier: Modifier = Modifier,
+    iconError: Boolean = false,
+    column: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    trail: (@Composable () -> Unit)? = null,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
+) {
+    val topShape = if (isGroupFirst) 24.dp else 4.dp
+    val bottomShape = if (isGroupLast) 24.dp else 4.dp
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(topStart = topShape, topEnd = topShape,
+            bottomStart = bottomShape, bottomEnd = bottomShape),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .then(if (isGroupFirst) Modifier else Modifier.padding(top = 2.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+    ) {
+        if (column) {
+            Column(Modifier.padding(16.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    LeadingIcon(icon, iconError)
+                    content()
+                }
+                trail?.invoke()
+            }
+        } else {
+            Row(
+                Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                LeadingIcon(icon, iconError)
+                content()
+                trail?.invoke()
+            }
+        }
     }
 }
 
 @Composable
-fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MT.typography.bodyLarge)
-            Text(subtitle, style = MT.typography.bodySmall, color = Color.Gray)
-        }
-        Switch(checked = checked, onCheckedChange = onChange)
+private fun LeadingIcon(icon: ImageVector, error: Boolean) {
+    Box(
+        Modifier
+            .size(40.dp)
+            .background(
+                if (error) MaterialTheme.colorScheme.errorContainer
+                else MaterialTheme.colorScheme.secondaryContainer,
+                CircleShape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = if (error) MaterialTheme.colorScheme.onErrorContainer
+            else MaterialTheme.colorScheme.onSecondaryContainer,
+        )
     }
 }
 
-/** Timing slider row: label + live ms readout + Slider. */
+// ------------------------------------------------------------ rows
+
+@Composable
+fun ToggleRow(
+    icon: ImageVector,
+    title: String,
+    checked: Boolean,
+    onChecked: (Boolean) -> Unit,
+    isGroupFirst: Boolean,
+    isGroupLast: Boolean,
+    iconError: Boolean = false,
+    subtitle: String? = null,
+) {
+    Item(icon = icon, iconError = iconError, isGroupFirst = isGroupFirst,
+        isGroupLast = isGroupLast) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (subtitle != null) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onChecked,
+            thumbContent = if (checked) {
+                { Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }
+            } else null,
+        )
+    }
+}
+
 @Composable
 fun SliderRow(
+    icon: ImageVector,
     title: String,
-    valueMs: Float,
-    rangeMs: ClosedFloatingPointRange<Float>,
-    stepMs: Float,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    step: Float,
+    format: SliderFormats,
+    isGroupFirst: Boolean,
+    isGroupLast: Boolean,
     onChange: (Float) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MT.typography.bodyLarge, modifier = Modifier.weight(1f))
+    Item(icon = icon, isGroupFirst = isGroupFirst, isGroupLast = isGroupLast, column = true) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                formatMs(valueMs),
-                style = MT.typography.bodySmall,
-                color = Color.Gray,
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                formatSlider(value, format),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
             )
         }
+        // Continuous track (steps=0); the value snaps to `step` on change.
         Slider(
-            value = valueMs,
-            onValueChange = onChange,
-            valueRange = rangeMs,
-            steps = ((rangeMs.endInclusive - rangeMs.start) / stepMs).toInt() - 1,
-        )
-    }
-}
-
-private fun formatMs(ms: Float): String = when {
-    ms >= 60_000f -> String.format("%.1f dk", ms / 60_000f)
-    ms >= 1_000f -> String.format("%.1f sn", ms / 1_000f)
-    else -> "${ms.toInt()} ms"
-}
-
-/** Percent slider, 60–160% of the automatic default (handoff §1). */
-@Composable
-fun PercentSliderRow(
-    title: String,
-    valuePercent: Int,
-    onChange: (Int) -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MT.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Text("%$valuePercent", style = MT.typography.bodySmall, color = Color.Gray)
-        }
-        val range = dev.kc4ca.doomshared.bubble.HoldPanelView.MIN_SCALE_PERCENT.toFloat()..
-            dev.kc4ca.doomshared.bubble.HoldPanelView.MAX_SCALE_PERCENT.toFloat()
-        Slider(
-            value = valuePercent.toFloat(),
-            onValueChange = { onChange(it.toInt()) },
+            value = value,
+            onValueChange = { raw ->
+                val snapped = (raw / step).toInt() * step
+                onChange(snapped.coerceIn(range.start, range.endInclusive))
+            },
             valueRange = range,
-            steps = (range.endInclusive - range.start).toInt() / 5 - 1,
+            steps = 0,
         )
     }
 }
+
+/** A6: copy-keep as a 4-option segmented choice group. */
+@Composable
+fun SegmentedItem(
+    icon: ImageVector,
+    title: String,
+    options: LongArray,
+    selectedMs: Long,
+    onSelect: (Long) -> Unit,
+) {
+    Item(
+        icon = icon,
+        isGroupFirst = false,
+        isGroupLast = true,
+        column = true,
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            options.forEach { ms ->
+                val selected = ms == selectedMs
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSelect(ms) },
+                ) {
+                    Text(
+                        copyKeepLabel(ms),
+                    style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
+fun copyKeepLabel(ms: Long): String = when {
+    ms >= 60_000 -> "${ms / 60_000} dk"
+    else -> "${ms / 1000} sn"
+}
+
+// ------------------------------------------------------------ A8 dialog
+
+@Composable
+fun AutoEnableDialog(text: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.settings_auto_dialog_title)) },
+        text = { Text(text) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(stringResource(R.string.settings_auto_dialog_enable))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.settings_auto_dialog_cancel))
+            }
+        },
+    )
+}
+
+// ------------------------------------------------------------ A9: permissions
+
+private data class PermInfo(val title: String, val granted: Boolean, val request: () -> Unit)
+
+@Composable
+fun PermissionsSection(version: Int) {
+    val ctx = LocalContext.current
+    // version forces a re-read after every ON_RESUME (A9)
+    val perms = remember(version) { readPermissions(ctx) }
+    val allGranted = perms.all { it.granted }
+    var expanded by remember { mutableStateOf(false) }
+
+    Section(stringResource(R.string.settings_perm_section)) {
+        if (!allGranted) expanded = true // missing permissions: group stays open
+
+        if (allGranted) {
+            Item(
+                icon = Icons.Rounded.VerifiedUser,
+                isGroupFirst = true,
+                isGroupLast = !expanded,
+                onClick = { expanded = !expanded },
+            ) {
+                Text(
+                    stringResource(R.string.settings_perm_all_ok),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    if (expanded) "\u25B2" else "\u25BC",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (!allGranted || expanded) {
+            perms.forEachIndexed { i, p ->
+                Item(
+                    icon = if (p.granted) Icons.Rounded.Check else Icons.Rounded.ErrorOutline,
+                    iconError = !p.granted,
+                    isGroupFirst = allGranted.not() && i == 0,
+                    isGroupLast = i == perms.lastIndex,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            p.title,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (p.granted) MaterialTheme.colorScheme.onSurface
+                            else MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (!p.granted) {
+                        TextButton(onClick = p.request) {
+                            Text(stringResource(R.string.settings_perm_grant))
+                        }
+                    } else {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        }
+        if (allGranted && expanded) {
+            // collapse affordance: tap the header again
+        }
+    }
+}
+
+private fun readPermissions(ctx: android.content.Context): List<PermInfo> {
+    val notifGranted = if (Build.VERSION.SDK_INT >= 33)
+        ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    else true
+    val mediaGranted = Build.VERSION.SDK_INT >= 30 &&
+        android.provider.MediaStore.canManageMedia(ctx)
+    return listOf(
+        PermInfo(
+            ctx.getString(R.string.settings_perm_overlay),
+            android.provider.Settings.canDrawOverlays(ctx),
+        ) {
+            ctx.startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${ctx.packageName}"),
+                ),
+            )
+        },
+        PermInfo(ctx.getString(R.string.settings_perm_notif), notifGranted) {
+            if (Build.VERSION.SDK_INT >= 33) {
+                (ctx as? Activity)?.requestPermissions(
+                    arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1,
+                )
+            }
+        },
+        PermInfo(ctx.getString(R.string.settings_perm_media), mediaGranted) {
+            if (Build.VERSION.SDK_INT >= 30) {
+                ctx.startActivity(
+                    Intent(
+                        Settings.ACTION_REQUEST_MANAGE_MEDIA,
+                        Uri.parse("package:${ctx.packageName}"),
+                    ),
+                )
+            }
+        },
+    )
+}
+
+// ------------------------------------------------------------ restart (A2)
 
 /**
- * SystemUI restart via the device su provider (handoff §2) — mirrors
- * `su 0 killall com.android.systemui` from the install script. Runs on a
- * background thread so the UI can show busy state; the result surfaces
- * as a readable message.
+ * SystemUI restart via the device su provider — result surfaces as a
+ * Snackbar (A2), never a static line.
  */
 private fun restartSystemUi(
     ctx: android.content.Context,
@@ -423,31 +857,16 @@ private fun restartSystemUi(
             val out = p.inputStream.bufferedReader().readText().trim()
             p.waitFor()
             when {
-                p.exitValue() == 0 -> ctx.getString(dev.kc4ca.doomshared.R.string.settings_restart_ok)
+                p.exitValue() == 0 -> ctx.getString(R.string.settings_restart_ok)
                 else -> ctx.getString(
-                    dev.kc4ca.doomshared.R.string.settings_restart_failed, out.ifEmpty { "exit=${p.exitValue()}" },
+                    R.string.settings_restart_failed, out.ifEmpty { "exit=${p.exitValue()}" },
                 )
             }
         }.getOrElse { t ->
-            ctx.getString(
-                dev.kc4ca.doomshared.R.string.settings_restart_failed, t.message ?: t.javaClass.simpleName,
-            )
+            ctx.getString(R.string.settings_restart_failed, t.message ?: t.javaClass.simpleName)
         }
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             onResult(false, result)
         }
     }.start()
-}
-
-@Composable
-fun PermissionRow(title: String, subtitle: String, granted: Boolean, onRequest: () -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MT.typography.bodyLarge)
-            Text(subtitle, style = MT.typography.bodySmall, color = if (granted) Color(0xFF2E7D32) else Color(0xFFC62828))
-        }
-        if (!granted) {
-            TextButton(onClick = onRequest) { Text("İzin ver") }
-        }
-    }
 }

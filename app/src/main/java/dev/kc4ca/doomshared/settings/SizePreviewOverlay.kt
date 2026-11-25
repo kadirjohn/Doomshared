@@ -8,13 +8,13 @@ import android.view.WindowManager
 import dev.kc4ca.doomshared.bubble.HoldPanelView
 
 /**
- * Settings size-preview bubble (owner request): while the user drags the
- * panel/icon size sliders, a live bubble appears so they can SEE the size.
- * This is a plain preview — it never runs a hold, never deletes, ignores
- * touch entirely (touches pass through to the settings screen below).
+ * Settings size-preview (redesign A7): while the user drags the panel/icon
+ * size sliders, the app's OWN delete pill slides in from the edge — exactly
+ * where the real bubble docks — so the size is judged in place.
  *
- * Lifecycle: [show]/[update] while sliders move + a short settle delay;
- * [hide] dismisses. Attached to a window context over the default display.
+ * Purely visual: FLAG_NOT_TOUCHABLE, no hold handling, no session, no
+ * deletion ever. Slides out the same edge 3.2s after the last slider move,
+ * and hides on onPause/onDestroy of the settings screen.
  */
 object SizePreviewOverlay {
 
@@ -39,9 +39,18 @@ object SizePreviewOverlay {
             )
             val wm = windowContext!!.getSystemService(WindowManager::class.java) ?: return false
             val panel = HoldPanelView(windowContext!!).apply {
-                // Preview-only: no hold handling.
-                onHoldConfirmed = null
+                onHoldConfirmed = null // preview only
             }
+            setMorph(0f)
+
+            // Where the real bubble docks: remembered dock position if the
+            // user ever placed one, else the right edge at the panel's
+            // default height (spec: sağ kenar ve balonun varsayılan yüksekliği).
+            val saved = dev.kc4ca.doomshared.bubble.PanelState.lastPosition(windowContext!!)
+            val dockLeft = saved == null ||
+                dev.kc4ca.doomshared.bubble.PanelState.isDockLeft(windowContext!!)
+            currentBasisLeft = dockLeft
+
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -51,19 +60,53 @@ object SizePreviewOverlay {
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT,
             ).apply {
-                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                y = (36 * appContext.resources.displayMetrics.density).toInt()
+                gravity = Gravity.TOP or Gravity.LEFT
+                y = saved?.second ?: defaultDockTopPx(panel)
+                x = if (dockLeft) 0 else {
+                    appContext.resources.displayMetrics.widthPixels - panel.measuredWidth
+                }
             }
+
+            panel.measure(
+                View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED,
+            )
+            if (dockLeft) {
+                params.x = 0
+            } else {
+                params.x = (appContext.resources.displayMetrics.widthPixels -
+                    panel.measuredWidth).coerceAtLeast(0)
+            }
+            params.y = saved?.second ?: defaultDockTopPx(panel)
+
             wm.addView(panel, params)
-            // Small entrance so it clearly appears as feedback.
-            panel.alpha = 0f
-            panel.scaleX = 0.85f
-            panel.scaleY = 0.85f
-            panel.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start()
             view = panel
+
+            // The real bubble's entrance choreography: slide in from the
+            // docked edge (translationX = slideDistance), fade in.
+            val fromX = panel.slideDistancePx
+            panel.translationX = if (dockLeft) -fromX else fromX
+            panel.alpha = 0f
+            panel.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(300)
+                .setInterpolator(android.view.animation.PathInterpolator(0.18f, 0.78f, 0.22f, 1f))
+                .start()
             true
         }.getOrDefault(false)
     }
+
+    /** Rough equivalent of the bubble's default height: bottom third. */
+    private fun defaultDockTopPx(panel: HoldPanelView): Int {
+        val dm = panel.resources.displayMetrics
+        return (dm.heightPixels * 2 / 3 - panel.measuredHeight / 2).coerceAtLeast(0)
+    }
+
+    private fun setMorph(t: Float) {
+        view?.setMorph(t, basisLeft = currentBasisLeft)
+    }
+
+    private var currentBasisLeft = false
 
     /** Show/update the preview at the given scale percentages. */
     fun update(ctx: Context, panelScalePercent: Int, iconScalePercent: Int) {
@@ -89,15 +132,18 @@ object SizePreviewOverlay {
         view = null
         hideRunnable?.let { handler.removeCallbacks(it) }
         hideRunnable = null
+        val wm = windowContext?.getSystemService(WindowManager::class.java)
+        val ctx = windowContext
+        // Slide back out the same edge, then detach (A7 choreography).
+        val outX = panel.slideDistancePx
         panel.animate()
+            .translationX(if (currentBasisLeft) -outX else outX)
             .alpha(0f)
-            .setDuration(160)
+            .setDuration(240)
+            .setInterpolator(android.view.animation.PathInterpolator(0.42f, 0f, 0.78f, 0.30f))
             .withEndAction {
-                runCatching {
-                    windowContext?.getSystemService(WindowManager::class.java)
-                        ?.removeViewImmediate(panel)
-                }
-                windowContext = null
+                runCatching { wm?.removeViewImmediate(panel) }
+                if (ctx === windowContext) windowContext = null
             }
             .start()
     }
