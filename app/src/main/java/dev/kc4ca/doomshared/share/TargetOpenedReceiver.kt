@@ -26,7 +26,13 @@ import dev.kc4ca.doomshared.session.ShareSession
 class TargetOpenedReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        val uri = intent.getStringExtra(EXTRA_SOURCE_URI) ?: return
+        Log.i(TAG, "receiver invoked, action=${intent.action}")
+        val uri = intent.getStringExtra(EXTRA_SOURCE_URI)
+        if (uri == null) {
+            Log.w(TAG, "receiver: EXTRA_SOURCE_URI missing — broadcast malformed")
+            return
+        }
+        Log.i(TAG, "receiver: target-opened for uri=$uri")
         val entry = SessionRepository.findByUri(uri)
         if (entry == null) {
             Log.i(TAG, "target opened for untracked uri $uri; ignoring")

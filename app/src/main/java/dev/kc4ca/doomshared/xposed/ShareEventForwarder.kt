@@ -28,10 +28,10 @@ internal object ShareEventForwarder {
     private const val APP_PKG = "dev.kc4ca.doomshared"
 
     const val ACTION_SHARE_STARTED = "dev.kc4ca.doomshared.SHARE_STARTED"
-    const val ACTION_TARGET_OPENED = "dev.kc4ca.doomshared.TARGET_OPENED"
+    const val ACTION_TARGET_OPENED = "dev.kc4ca.doomshared.TARGET_OPENED_TRAMPOLINE"
 
     private const val TARGET_ACTIVITY = "$APP_PKG.share.ShareFlowActivity"
-    private const val TARGET_RECEIVER = "$APP_PKG.share.TargetOpenedReceiver"
+    private const val TARGET_TRAMPOLINE = "$APP_PKG.share.TargetTrampolineActivity"
 
     private const val EXTRA_SESSION_ID = "session_id"
     private const val EXTRA_SOURCE_URI = "source_uri"
@@ -58,14 +58,22 @@ internal object ShareEventForwarder {
             .onFailure { err(TAG) { "share-started forward failed: ${it.message}" } }
     }
 
-    /** IntentResolver → app: target actually launched. */
+    /**
+     * IntentResolver/SystemUI → app: target actually launched.
+     *
+     * Delivery: explicit activity trampoline (NOT a broadcast — explicit
+     * broadcasts from the resolver process to the app's non-exported
+     * receiver proved unreliable on this ROM, while starting the app's
+     * non-exported activities from the same privileged caller demonstrably
+     * works: the SHARE_STARTED path uses exactly that and lands each time).
+     */
     fun forwardTargetOpened(ctx: Context, uri: String) {
         val intent = Intent(ACTION_TARGET_OPENED).apply {
-            setClassName(APP_PKG, TARGET_RECEIVER)
+            setClassName(APP_PKG, TARGET_TRAMPOLINE)
             putExtra(EXTRA_SOURCE_URI, uri)
-            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         }
-        runCatching { ctx.sendBroadcast(intent) }
+        runCatching { ctx.startActivity(intent) }
             .onFailure { err(TAG) { "target-opened forward failed: ${it.message}" } }
     }
 

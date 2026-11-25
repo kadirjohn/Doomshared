@@ -99,6 +99,14 @@
             android:exported="false" />
 
         <activity
+            android:name=".share.TargetTrampolineActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Doomshared.Transparent" />
+
+        <activity
             android:name=".notify.DeleteDialogTrampolineActivity"
             android:excludeFromRecents="true"
             android:exported="false"

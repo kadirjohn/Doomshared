@@ -42,17 +42,33 @@ class DoomsharedModule : XposedModule() {
     }
 
     /**
-     * Live app settings, mirrored through the libxposed remote-prefs bridge.
-     * Failure is LOUD now — a silent null swallowed the heartbeat and made
-     * hook installation unverifiable from the app side.
+     * Live app settings, mirrored through the libxposed remote-prefs bridge
+     * (read side). The Editor on this implementation is READ-ONLY on this
+     * framework (Vector 2.2): heartbeat writes must never abort the hook
+     * setup — wrap and log once instead of surfacing as a setup failure.
      */
     private fun remotePrefs(): android.content.SharedPreferences? = try {
-        getRemotePreferences(dev.kc4ca.doomshared.settings.Prefs.FILE_NAME).also {
-            log(LOG_INFO, LOG_TAG, "remote prefs bridge ready: ${dev.kc4ca.doomshared.settings.Prefs.FILE_NAME}")
-        }
+        getRemotePreferences(dev.kc4ca.doomshared.settings.Prefs.FILE_NAME)
     } catch (t: Throwable) {
         log(LOG_ERROR, LOG_TAG, "getRemotePreferences failed: ${t.message}")
         null
+    }
+
+    /** Best-effort heartbeat write; read-only editors are expected on some frameworks. */
+    private fun writeHeartbeat(active: Boolean) {
+        try {
+            remotePrefs()?.edit()
+                ?.putBoolean(dev.kc4ca.doomshared.settings.Prefs.KEY_HOOK_ACTIVE, active)
+                ?.putLong(
+                    dev.kc4ca.doomshared.settings.Prefs.KEY_HOOK_HEARTBEAT,
+                    System.currentTimeMillis(),
+                )
+                ?.apply()
+        } catch (t: Throwable) {
+            // Some remote-prefs Editors are read-only (Vector 2.2): the hook
+            // itself is what matters; the heartbeat is cosmetic.
+            log(LOG_WARN, LOG_TAG, "heartbeat write skipped (read-only editor?): ${t.message}")
+        }
     }
 
     override fun onPackageLoaded(param: PackageLoadedParam) {
@@ -65,15 +81,26 @@ class DoomsharedModule : XposedModule() {
     }
 
     /**
-     * SystemUI: capture-share entry. Fires ONCE per share: when SystemUI's
-     * startActivity is about to launch the system chooser for a captured
-     * image/video. We notify the app (which prepares the temp copy silently
-     * while the user is still looking at the system chooser) and let the
-     * chooser launch untouched.
+     * SystemUI: capture-share entry (two layers).
+     *
+     * Layer 1 — ContextImpl.startActivity: sees the chooser launch
+     * (ACTION_CHOOSER-wrapped) when the user hits Share on a capture →
+     * forwardShareStarted, so the app prepares the temp copy while the user
+     * is still looking at the system chooser.
+     *
+     * Layer 2 — IActivityTaskManager$Stub$Proxy.startActivity: the binder
+     * client proxy EVERY activity launch goes through (verified in the
+     * on-device framework dex: params include Intent at index 3). On
+     * HyperOS the chosen target is launched from the SystemUI process via
+     * this binder call (logcat shows `START ... from uid 10350
+     * (com.android.systemui) (realCallingUid=10238)`) — ContextImpl hooks
+     * miss it because Instrumentation hands the proxy a pre-built intent.
+     * A bare ACTION_SEND through this proxy = the positive target signal →
+     * forwardTargetOpened.
      */
     private fun hookSystemUiShare() {
         try {
-            var count = 0
+            var contextCount = 0
             for (clsName in listOf("android.app.ContextImpl")) {
                 val cls = runCatching { Class.forName(clsName) }.getOrNull() ?: continue
                 for (m in cls.declaredMethods) {
@@ -81,22 +108,36 @@ class DoomsharedModule : XposedModule() {
                     val types = m.parameterTypes
                     if (types.isEmpty() || types[0] != Intent::class.java) continue
                     runCatching { hook(m).intercept(SystemShareObserverHooker) }
-                        .onSuccess { count++ }
+                        .onSuccess { contextCount++ }
                         .onFailure { log(LOG_WARN, LOG_TAG, "hook $clsName.${m.name} failed: ${it.message}") }
                 }
             }
+
+            // Layer 2: binder proxy — the true target-launch chokepoint.
+            var binderCount = 0
+            val proxyClass = runCatching {
+                Class.forName("android.app.IActivityTaskManager\$Stub\$Proxy")
+            }.getOrNull()
+            if (proxyClass != null) {
+                for (m in proxyClass.declaredMethods) {
+                    if (m.name != "startActivity" && m.name != "startActivityAsUser") continue
+                    runCatching { hook(m).intercept(BinderLaunchObserverHooker) }
+                        .onSuccess { binderCount++ }
+                        .onFailure { log(LOG_WARN, LOG_TAG, "hook proxy.${m.name} failed: ${it.message}") }
+                }
+                if (binderCount == 0) {
+                    log(LOG_WARN, LOG_TAG, "IActivityTaskManager proxy found but no startActivity hooked")
+                }
+            } else {
+                log(LOG_WARN, LOG_TAG, "IActivityTaskManager\$Stub\$Proxy not found in SystemUI")
+            }
+
             log(
-                if (count > 0) LOG_INFO else LOG_ERROR,
+                if (contextCount + binderCount > 0) LOG_INFO else LOG_ERROR,
                 LOG_TAG,
-                "SystemUI startActivity hooks landed: $count",
+                "SystemUI hooks landed: ctx=$contextCount binder=$binderCount",
             )
-            remotePrefs()?.edit()
-                ?.putBoolean(dev.kc4ca.doomshared.settings.Prefs.KEY_HOOK_ACTIVE, count > 0)
-                ?.putLong(
-                    dev.kc4ca.doomshared.settings.Prefs.KEY_HOOK_HEARTBEAT,
-                    System.currentTimeMillis(),
-                )
-                ?.apply()
+            writeHeartbeat(contextCount + binderCount > 0)
         } catch (t: Throwable) {
             log(LOG_ERROR, LOG_TAG, "SystemUI hook setup failed: ${t.message}")
         }
@@ -145,22 +186,22 @@ class DoomsharedModule : XposedModule() {
                 "IntentResolver safelyStartActivity hooks landed: $count" +
                     (if (cls == null) " (ChooserActivity NOT FOUND)" else ""),
             )
-            remotePrefs()?.edit()
-                ?.putBoolean(dev.kc4ca.doomshared.settings.Prefs.KEY_HOOK_ACTIVE, count > 0)
-                ?.putLong(
-                    dev.kc4ca.doomshared.settings.Prefs.KEY_HOOK_HEARTBEAT,
-                    System.currentTimeMillis(),
-                )
-                ?.apply()
+            writeHeartbeat(count > 0)
         } catch (t: Throwable) {
             log(LOG_ERROR, LOG_TAG, "IntentResolver hook setup failed: ${t.message}")
         }
     }
 
     /**
-     * SystemUI-side observer: BEFORE proceed — the app needs the event as
-     * early as possible (to prepare the copy while the chooser is on
-     * screen), and the chooser launch itself must not be disturbed.
+     * SystemUI-side observer (ContextImpl layer): BEFORE proceed — the app
+     * needs the share-start event as early as possible (to prepare the copy
+     * while the chooser is on screen), and the chooser launch itself must not
+     * be disturbed.
+     *
+     * NEoteric/HyperOS quirk (verified live): the chosen target is launched
+     * with realCallingUid=resolver but FROM the SystemUI process through the
+     * IActivityTaskManager binder proxy — ContextImpl may still see it in
+     * some flows, so a bare ACTION_SEND here is ALSO a target-opened signal.
      */
     object SystemShareObserverHooker : Hooker {
         override fun intercept(chain: Chain): Any? {
@@ -172,11 +213,69 @@ class DoomsharedModule : XposedModule() {
             val intent = chain.getArg(0) as? Intent ?: return
             val ctx = chain.getThisObject() as? Context ?: return
 
-            val unwrapped = DoomsharedModule.unwrap(intent) ?: return
+            when (intent.action) {
+                Intent.ACTION_CHOOSER -> {
+                    val unwrapped = DoomsharedModule.unwrap(intent) ?: return
+                    val uri = unwrapped.second
+                    val mime = unwrapped.third
+                    val kind =
+                        if (mime.startsWith("image/")) "screenshot" else "recording"
+                    ShareEventForwarder.forwardShareStarted(ctx, uri.toString(), mime, kind)
+                }
+                Intent.ACTION_SEND -> {
+                    val unwrapped = DoomsharedModule.unwrap(intent) ?: return
+                    val uri = unwrapped.second
+                    ShareEventForwarder.forwardTargetOpened(ctx, uri.toString())
+                }
+            }
+        }
+    }
+
+    /**
+     * SystemUI-side observer (binder proxy layer): the
+     * IActivityTaskManager$Stub$Proxy.startActivity calls that carry a bare
+     * ACTION_SEND with a MediaStore image/video stream are the chosen
+     * target's actual launch (params: IApplicationThread, String, String,
+     * Intent, ... — Intent at index 3, verified via device dexdump).
+     */
+    object BinderLaunchObserverHooker : Hooker {
+        override fun intercept(chain: Chain): Any? {
+            val result = chain.proceed()
+            runCatching { observe(chain) }
+                .onFailure { DoomsharedModule.instance?.log(6, LOG_TAG, "binder observe failed: ${it.message}") }
+            return result
+        }
+
+        private fun observe(chain: Chain) {
+            val intent = chain.args.firstOrNull { it is Intent } as? Intent ?: run {
+                debug { "binder call without Intent arg: ${chain.args.map { it?.javaClass?.simpleName }}" }
+                return
+            }
+            if (intent.action != Intent.ACTION_SEND) {
+                debug { "binder call action=${intent.action} — not SEND, skipping" }
+                return
+            }
+            val unwrapped = DoomsharedModule.unwrap(intent) ?: run {
+                debug { "binder SEND failed unwrap filter (mime=${intent.type} stream?=${intent.hasExtra(Intent.EXTRA_STREAM)})" }
+                return
+            }
             val uri = unwrapped.second
-            val mime = unwrapped.third
-            val kind = if (mime.startsWith("image/")) "screenshot" else "recording"
-            ShareEventForwarder.forwardShareStarted(ctx, uri.toString(), mime, kind)
+            debug { "binder SEND matched uri=$uri — forwarding target-opened" }
+            // The proxy has no Context `this`; SystemUI's app context works
+            // for the explicit broadcast we send.
+            val ctx = runCatching {
+                Class.forName("android.app.ActivityThread")
+                    .getMethod("currentApplication")
+                    .invoke(null) as? Context
+            }.getOrNull() ?: run {
+                debug { "currentApplication() returned null — cannot forward" }
+                return
+            }
+            ShareEventForwarder.forwardTargetOpened(ctx, uri.toString())
+        }
+
+        private inline fun debug(msg: () -> String) {
+            DoomsharedModule.instance?.log(4, LOG_TAG, msg())
         }
     }
 
@@ -186,42 +285,67 @@ class DoomsharedModule : XposedModule() {
      * ChooserActivity.safelyStartActivityInternal(TargetInfo, UserHandle,
      * Bundle): arg 0 is the TargetInfo whose getTargetIntent() is the
      * ACTION_SEND the user's chosen target will receive.
+     *
+     * Instrumented (temporary): every call is logged with its filter result
+     * so we can see the HyperOS launch path precisely.
      */
     object ResolverLaunchObserverHooker : Hooker {
         override fun intercept(chain: Chain): Any? {
             val result = chain.proceed()
             runCatching { observe(chain) }
+                .onFailure { DoomsharedModule.instance?.log(6, LOG_TAG, "resolver observe failed: ${it.message}") }
             return result
         }
 
         private fun observe(chain: Chain) {
-            val targetInfo = chain.getArg(0) ?: return
-            val ctx = chain.getThisObject() as? Context ?: return
+            val targetInfo = chain.getArg(0)
+            if (targetInfo == null) {
+                DoomsharedModule.instance?.log(4, LOG_TAG, "resolver call: TargetInfo arg null")
+                return
+            }
+            val ctx = chain.getThisObject() as? Context
+            if (ctx == null) {
+                DoomsharedModule.instance?.log(4, LOG_TAG, "resolver call: this not a Context")
+                return
+            }
 
             val getTargetIntent = runCatching {
                 targetInfo.javaClass.getMethod("getTargetIntent")
-            }.getOrNull() ?: return
+            }.getOrNull() ?: run {
+                DoomsharedModule.instance?.log(4, LOG_TAG, "resolver call: no getTargetIntent on ${targetInfo.javaClass.name}")
+                return
+            }
             val intent = runCatching { getTargetIntent.invoke(targetInfo) as? Intent }
-                .getOrNull() ?: return
+                .getOrNull() ?: run {
+                    DoomsharedModule.instance?.log(4, LOG_TAG, "resolver call: getTargetIntent returned non-Intent")
+                    return
+                }
 
-            if (intent.action != Intent.ACTION_SEND) return
+            if (intent.action != Intent.ACTION_SEND) {
+                DoomsharedModule.instance?.log(4, LOG_TAG, "resolver call: action=${intent.action} — not SEND")
+                return
+            }
             val stream: Uri? =
                 if (Build.VERSION.SDK_INT >= 33) {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 } else {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(Intent.EXTRA_STREAM)
-                } ?: return
+                } ?: run {
+                    DoomsharedModule.instance?.log(4, LOG_TAG, "resolver SEND without stream (mime=${intent.type})")
+                    return
+                }
             val mime = intent.type ?: return
             if (!mime.startsWith("image/") && !mime.startsWith("video/")) return
             val s = stream ?: return
             if (s.scheme != "content") return
+            DoomsharedModule.instance?.log(4, LOG_TAG, "resolver SEND matched uri=$s — forwarding target-opened")
             ShareEventForwarder.forwardTargetOpened(ctx, s.toString())
         }
     }
 
     companion object {
-        private const val LOG_TAG = "DoomsharedModule"
+        internal const val LOG_TAG = "DoomsharedModule"
         private const val LOG_INFO = 4
         private const val LOG_WARN = 5
         private const val LOG_ERROR = 6
