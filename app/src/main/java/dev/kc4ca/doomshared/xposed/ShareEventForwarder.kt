@@ -70,12 +70,15 @@ internal object ShareEventForwarder {
 
         val copyUri = result?.getString("copy_uri") ?: return CopyClaim.NotAvailable
         val mime = result.getString("mime") ?: "image/png"
-        // B0 measured route; the single-device default is the explicit grant
-        // produced by the gate + flags retained (mode FLAGS) — see CopySwap.
+        // B0 live measurement on the Xiaomi: FLAGS-only (target-grant) hit
+        // "UID 10350 does not have permission" in ChooserActivity — the
+        // resolver itself needs read on the URI it forwards. The gate now
+        // grants target + intentresolver + systemui, so FLAGS_BROAD is the
+        // measured working route.
         return CopyClaim.Served(
             uri = android.net.Uri.parse(copyUri),
             mime = mime,
-            mode = CopySwapMode.FLAGS,
+            mode = CopySwapMode.FLAGS_BROAD,
         )
     }
 }

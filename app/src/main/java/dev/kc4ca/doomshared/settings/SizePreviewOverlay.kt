@@ -159,12 +159,16 @@ object SizePreviewOverlay {
                 }
 
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (moved) {
-                        // Wherever released: glide back flush to the NEAREST
-                        // edge (demo keeps itself tidy), morph follows.
-                        animateBack(panel)
-                    } else if (panel.holdProgress >= 1f) {
-                        // Full demo hold: play the confirm exit, glide back.
+                    if (moved && panel.holdProgress < 1f) {
+                        // Released mid-screen: FREE placement if morph is
+                        // fully circle (like the real bubble), dock glide
+                        // otherwise. Purely visual demo — nothing persists.
+                        if (panel.morphT >= 0.999f) panel.settleVisuals()
+                        else animateBack(panel)
+                    } else if (!moved && panel.holdProgress >= 1f) {
+                        // Full demo hold: vibrate + slide out to the dock
+                        // corner (the real confirm choreography), then the
+                        // pill glides back in for continued sizing play.
                         playConfirmDemo(panel)
                     } else {
                         panel.cancelHold()
@@ -219,17 +223,43 @@ object SizePreviewOverlay {
     }
 
     private fun playConfirmDemo(panel: HoldPanelView) {
+        // The REAL confirm feel (owner request): haptic pop, then the docked
+        // slide-out exit (v3: alpha fade + edge glide — same curves the
+        // product bubble runs), and a glide back in for continued play.
+        val wctx = windowContext ?: return
+        vibrate(wctx, 60)
         val outX = panel.slideDistancePx
         panel.animate()
             .translationX(if (currentBasisLeft) -outX else outX)
             .alpha(0f)
-            .setDuration(300)
-            .setInterpolator(android.view.animation.PathInterpolator(0.42f, 0.78f, 0.22f, 1f))
+            .setDuration(360)
+            .setInterpolator(android.view.animation.PathInterpolator(0.42f, 0f, 0.78f, 0.30f))
             .withEndAction {
-                panel.translationX = 0f
-                panel.alpha = 1f
+                // Glide back in from the same edge (entrance curve).
+                vibrate(wctx, 120)
+                panel.translationX = if (currentBasisLeft) -outX else outX
+                panel.animate()
+                    .translationX(0f)
+                    .alpha(1f)
+                    .setDuration(460)
+                    .setInterpolator(
+                        android.view.animation.PathInterpolator(0.18f, 0.78f, 0.22f, 1f),
+                    )
+                    .start()
             }
             .start()
+    }
+
+    private fun vibrate(context: Context, ms: Long) {
+        runCatching {
+            context.getSystemService(android.os.VibratorManager::class.java)
+                ?.defaultVibrator
+                ?.vibrate(
+                    android.os.VibrationEffect.createOneShot(
+                        ms, android.os.VibrationEffect.DEFAULT_AMPLITUDE,
+                    ),
+                )
+        }
     }
 
     /** Rough equivalent of the bubble's default height: bottom third. */

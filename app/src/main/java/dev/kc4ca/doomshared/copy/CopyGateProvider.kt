@@ -91,14 +91,26 @@ class CopyGateProvider : ContentProvider() {
             return null
         }
 
-        // Grant ONLY the target package. B2 measured the flag path; this
-        // explicit grant is the (a) route and is also harmless with (b/c).
-        runCatching {
-            context!!.grantUriPermission(
-                targetPackage, copyUri,
-                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
-            )
-        }.onFailure { Log.w(TAG, "grantUriPermission failed for $targetPackage: ${it.message}") }
+        // B0 measured (live, on-device SecurityException): keeping the grant
+        // FLAGS while only the TARGET was granted fails — startActivityAsCaller
+        // runs the launch through the resolver, which first touches the URI
+        // itself and needs read too. Route (b)/(c): grant the TARGET plus
+        // the resolver AND SystemUI, keep the intent flags.
+        val grantPackages = buildSet {
+            add(targetPackage)
+            add("com.android.intentresolver")
+            add("com.android.systemui")
+        }
+        var lastError: String? = null
+        for (pkg in grantPackages) {
+            runCatching {
+                context!!.grantUriPermission(
+                    pkg, copyUri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }.onFailure { lastError = "${pkg}: ${it.message}" }
+        }
+        if (lastError != null) Log.w(TAG, "grantUriPermission issues: $lastError")
 
         SessionRepository.markCopyServed(sessionId)
 
