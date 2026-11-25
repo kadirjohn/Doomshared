@@ -48,9 +48,21 @@ class SourceDeleter(private val context: Context) {
             ?.let { return Result.Rejected(it) }
 
         // MANAGE_MEDIA granted → direct delete allowed without dialog.
+        // NOTE (live-tested): canManageMedia() may report true via appop while
+        // MediaProvider still rejects the delete for a row this app does not
+        // own (Screenshots are written by SystemUI, not by us). The dialog
+        // path is the only reliable owner-agnostic option unless the user
+        // granted full "media management" special access in Settings.
         val canManage = Build.VERSION.SDK_INT >= 30 && MediaStore.canManageMedia(context)
         if (canManage) {
-            return deleteDirect(identity)
+            val direct = deleteDirect(identity)
+            if (direct !is Result.VerificationFailed ||
+                !direct.reason.contains("no access") && !direct.reason.contains("denied")
+            ) {
+                return direct
+            }
+            // Fall through to the dialog path on owner/permission rejection.
+            Log.w(TAG, "direct delete rejected (owner check); falling back to dialog")
         }
 
         // Without MANAGE_MEDIA the AOSP path is the delete-request dialog.
