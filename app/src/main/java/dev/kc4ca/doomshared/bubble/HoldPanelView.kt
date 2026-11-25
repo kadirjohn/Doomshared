@@ -163,9 +163,11 @@ class HoldPanelView(
     }
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        // Density-scaled (handoff quality pass): the v3 reference metrics are
-        // dp values — raw px strokes render hairline-thin on high-DPI phones.
-        strokeWidth = dp(1.75f)
+        // GRID units (24-unit viewBox), NOT device px: drawIcon scales the
+        // canvas by iconPx/24, so the stroke density-scales WITH the icon.
+        // 1.75 grid units in a 33dp box = 2.4dp stroke — the v3 reference.
+        // (An earlier dp() here double-scaled it ~3.5x → giant filled blob.)
+        strokeWidth = 1.75f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -428,8 +430,10 @@ class HoldPanelView(
         val nudge = (1f - morphT) * dp(3.5f) * panelScale * (if (basisLeft) 1f else -1f)
         val centerX = button.centerX() + nudge
         iconPaint.color = ColorUtils.blendARGB(0xFFEEF0F5.toInt(), 0xFFFFF0F0.toInt(), t)
+        // Shadow metrics in GRID units too: the 24-unit canvas scale below
+        // turns them into the design's visual proportions at any icon size.
         iconPaint.setShadowLayer(
-            dp(1.45f) + dp(2.9f) * t, 0f, dp(0.73f) * (1f - t),
+            1.45f + 2.9f * t, 0f, 0.73f * (1f - t),
             ColorUtils.blendARGB(0x33000000, 0xFFFFA8A8.toInt(), t),
         )
         val save = canvas.save()
@@ -455,6 +459,8 @@ class HoldPanelView(
         internal const val BACKSPACE_PATH =
             "M9.2 4.8h10.1A2.7 2.7 0 0 1 22 7.5v9a2.7 2.7 0 0 1-2.7 2.7H9.2" +
                 "a2.7 2.7 0 0 1-2.06-.95L2.4 12.9a1.35 1.35 0 0 1 0-1.8" +
-                "l4.74-5.35A2.7 2.7 0 0 1 9.2 4.8Z M12 9l6 6m0-6-6 6"
+                "l4.74-5.35A2.7 2.7 0 0 1 9.2 4.8Z" +
+                // X centered on (12,12): symmetric arms in a 6x6 box.
+                " M9 9l6 6m0-6-6 6"
     }
 }

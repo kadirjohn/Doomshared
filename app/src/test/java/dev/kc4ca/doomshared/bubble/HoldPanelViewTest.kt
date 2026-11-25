@@ -166,6 +166,58 @@ class HoldPanelViewTest {
         assertEquals(1, confirmations)
     }
 
+    @Test
+    fun `high density icon stays hollow - stroke does not double-scale`() {
+        // xxhdpi (density 3): the old bug ran the stroke through dp() AND the
+        // 24-grid canvas scale, tripling the visual stroke — the shell filled
+        // its interior and the X arms merged into a solid block. Assert the
+        // shell interior stays empty around the icon center.
+        val app = RuntimeEnvironment.getApplication()
+        val ctx = android.view.ContextThemeWrapper(app, 0)
+        val conf = android.content.res.Configuration(app.resources.configuration)
+        conf.densityDpi = 480 // xxhdpi
+        ctx.applyOverrideConfiguration(conf)
+        val view = HoldPanelView(ctx).apply {
+            setMorph(1f, basisLeft = false) // circle, icon dead-center
+            measure(0, 0)
+            layout(0, 0, measuredWidth, measuredHeight)
+        }
+        val w = view.width
+        val h = view.height
+        val bmp = render(view)
+
+        // Hollow check with the corrected SVG (X centered on (12,12)):
+        // probe (gx=5, gy=0) — 3.5 grid clear of the X arm line, well inside
+        // the shell's right wall; must be SURFACE, not icon-white.
+        val pxPerGrid = minOf(33f * 3, 0.8f * kotlin.math.min(w, h)) / 24f
+        val cx = w / 2f
+        val cy = h / 2f
+        val px = bmp.getPixel(
+            (cx + 5.0f * pxPerGrid).toInt(),
+            cy.toInt(),
+        )
+        val dWhite = colorDistance(px, 0xFFEEF0F5.toInt())
+        assertTrue(
+            "gap between X and shell must show surface, not icon stroke " +
+                "(dist=$dWhite, rgb=${Color.red(px)},${Color.green(px)},${Color.blue(px)})",
+            dWhite > 60,
+        )
+
+        // Counter-proof: the X crossing (icon center) IS icon paint — the
+        // icon is drawn at all (with the old off-center X it was not).
+        val centerPx = bmp.getPixel(cx.toInt(), cy.toInt())
+        val dCenter = colorDistance(centerPx, 0xFFEEF0F5.toInt())
+        assertTrue("icon X must be drawn at center", dCenter < 120)
+    }
+
+    /** Weighted RGB distance between two opaque colors (0 = identical). */
+    private fun colorDistance(a: Int, b: Int): Int {
+        val dr = Color.red(a) - Color.red(b)
+        val dg = Color.green(a) - Color.green(b)
+        val db = Color.blue(a) - Color.blue(b)
+        return kotlin.math.sqrt((dr * dr + dg * dg + db * db).toFloat()).toInt()
+    }
+
     private fun panel(morphT: Float, basisLeft: Boolean) =
         HoldPanelView(RuntimeEnvironment.getApplication()).apply {
             setMorph(morphT, basisLeft)
