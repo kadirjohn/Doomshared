@@ -939,7 +939,11 @@ private fun readPermissions(ctx: android.content.Context): List<PermInfo> {
 
 /**
  * SystemUI restart via the device su provider — result surfaces as a
- * Snackbar (A2), never a static line.
+ * Snackbar (A2), never a static line. Also kills the IntentResolver
+ * process: it survives a SystemUI restart and would keep serving STALE
+ * module classes from the pre-update APK (measured on-device: pid 3894
+ * kept swapping with old claim modes after the app updated). The
+ * resolver is demand-spawned, so the next share brings fresh classes.
  */
 private fun restartSystemUi(
     ctx: android.content.Context,
@@ -948,7 +952,12 @@ private fun restartSystemUi(
     onResult(true, null)
     Thread {
         val result = runCatching {
-            val p = ProcessBuilder("su", "0", "killall", "com.android.systemui")
+            // Kill both processes pointed by one shell line; exit code comes
+            // from the shell — a missing process is not an error for us.
+            val p = ProcessBuilder(
+                "su", "0", "sh", "-c",
+                "killall com.android.systemui; killall com.android.intentresolver; true",
+            )
                 .redirectErrorStream(true)
                 .start()
             val out = p.inputStream.bufferedReader().readText().trim()
