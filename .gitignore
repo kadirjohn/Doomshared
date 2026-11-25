@@ -1,1 +1,15 @@
-,true
+info/
+.DS_Store
+.planning/
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+*.iml
+captures/
+.kotlin/
+reference-apks/
+.gsd/
+.impeccable/
+doomshared-redesign.html
