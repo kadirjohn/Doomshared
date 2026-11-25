@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.VibrationEffect
 import android.os.VibratorManager
 import android.util.Log
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -24,6 +25,7 @@ import dev.kc4ca.doomshared.session.SessionRepository
 import dev.kc4ca.doomshared.session.SessionStage
 import kotlin.math.abs
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
@@ -299,6 +301,13 @@ internal class BubbleOverlay(
                         // bubble; the source is ALWAYS kept on this path.
                         movedFar && insideDismissZone(ev.rawY) -> dismiss()
 
+                        // Owner request: a QUICK flick toward an edge docks
+                        // directly with the smooth re-dock glide — no long
+                        // slow drag needed to re-dock anymore.
+                        movedFar && wantsEdgeSnap(vx) -> animateDock(
+                            toLeft = vx < 0f,
+                        )
+
                         movedFar -> startPhysics()
                         else -> persistCurrentPosition()
                     }
@@ -336,30 +345,78 @@ internal class BubbleOverlay(
 
     // ------------------------------------------------------------- physics
 
-    /** Free-placement inertia settle (v0.2), now with live shape morph. */
+    /**
+     * Flick threshold: a fast release toward an edge docks directly
+     * (owner request — no more slow-approach hunting to re-dock).
+     * px/frame at 60-reference ~ tapping hard; tuned for a deliberate
+     * flick vs an accidental drag-stop.
+     */
+    private fun wantsEdgeSnap(velocityX: Float): Boolean =
+        abs(velocityX) > (4.5f * resources.displayMetrics.density)
+
     private fun startPhysics() {
         stopAnim()
         val v = panel ?: return
 
+        // Frame-clock (Choreographer) physics: matches the display vsync
+        // (120Hz renders twice as many steps as 60Hz) instead of the old
+        // fixed 16ms handler ticks. dt-aware decay keeps the glide feel
+        // identical on any refresh rate.
+        lastFrameUptime = android.os.SystemClock.uptimeMillis()
         animRunnable = object : Runnable {
             override fun run() {
-                vx *= 0.92f
-                vy *= 0.92f
+                val now = android.os.SystemClock.uptimeMillis()
+                val frames = ((now - lastFrameUptime).coerceAtLeast(1L))
+                    .toFloat() / (1_000f / 120f).coerceAtLeast(1f) // ~120fps steps
+                lastFrameUptime = now
+
+                // Per-step decay keeps the settle curve refresh-rate
+                // independent (0.92 was per-16ms; scales for the real dt).
+                val decay = 0.92.pow(frames.toDouble()).toFloat().coerceAtMost(0.95f)
+                vx *= decay
+                vy *= decay
 
                 val p = v.layoutParams as? WindowManager.LayoutParams ?: return
-                updateLayoutY(p, p.y + vy.toInt())
+                updateLayoutY(p, p.y + (vy * frames).toInt())
                 // Bounce off the morph boundary (flush center) — the shape
                 // squeezes back to a pill for an instant and bounces out.
-                updatePlacement(centerX + vx)
+                updatePlacement(centerX + vx * frames)
+
+                // Mid-glide edge snap: crossing INTO the morph band with
+                // outward velocity docks smoothly instead of bouncing away.
+                val inBand = viewInMorphBand(v)
+                if (inBand && (vx < 0f == !basisLeft || vx > 0f == basisLeft) && abs(vx) > 1.2f * density) {
+                    animRunnable?.let { handler.removeCallbacks(it) }
+                    animRunnable = null
+                    animateDock(toLeft = vx < 0f)
+                    return
+                }
 
                 if (abs(vx) > 0.4f || abs(vy) > 0.4f) {
-                    handler.postDelayed(this, 16)
+                    Choreographer.getInstance().postFrameCallback { run() }
                 } else {
                     animRunnable = null
                     settle()
                 }
             }
-        }.also { handler.postDelayed(it, 16) }
+        }.also { r ->
+            animRunnable = r
+            Choreographer.getInstance().postFrameCallback {
+                if (animRunnable === r) r.run()
+            }
+        }
+    }
+
+    private val density get() = resources.displayMetrics.density
+    private var lastFrameUptime = 0L
+
+    /** True while the silhouette center is inside the edge-morph band. */
+    private fun viewInMorphBand(v: HoldPanelView): Boolean {
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        val flush = flushCenterPx(v)
+        val dLeft = centerX
+        val dRight = w - centerX
+        return dLeft < flush + v.pillWidthPx || dRight < flush + v.pillWidthPx
     }
 
     private fun settle() {
@@ -376,13 +433,16 @@ internal class BubbleOverlay(
     /**
      * Smooth re-dock (owner request): glide the center flush to the nearest
      * edge; the morph follows the position curve, so the circle closes into
-     * the pill in one continuous motion.
+     * the pill in one continuous motion. Uses the frame clock (vsync), so
+     * 120Hz displays animate at 120 steps/s — buttery like the reference.
      */
-    private fun animateDock() {
+    private fun animateDock(toLeft: Boolean? = null) {
         val view = panel ?: return
         val w = resources.displayMetrics.widthPixels.toFloat()
         val flush = flushCenterPx(view)
-        val target = if (basisLeft) flush else w - flush
+        val dockLeft = toLeft ?: basisLeft
+        basisLeft = dockLeft
+        val target = if (dockLeft) flush else w - flush
         val from = centerX
         val startTime = android.os.SystemClock.uptimeMillis()
         val duration = 220L
@@ -394,14 +454,19 @@ internal class BubbleOverlay(
                 val eased = 1f - (1f - t) * (1f - t) // ease-out quad
                 updatePlacement(from + (target - from) * eased)
                 if (t < 1f) {
-                    handler.postDelayed(this, 16)
+                    Choreographer.getInstance().postFrameCallback { run() }
                 } else {
                     animRunnable = null
                     persistCurrentPosition()
                     view.settleVisuals()
                 }
             }
-        }.also { handler.postDelayed(it, 16) }
+        }.also { r ->
+            animRunnable = r
+            Choreographer.getInstance().postFrameCallback {
+                if (animRunnable === r) r.run()
+            }
+        }
     }
 
     /** Remember the current spot: docked = offset 0, free = center offset from edge. */
