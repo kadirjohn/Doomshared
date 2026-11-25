@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FormatSize
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.SettingsApplications
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.ZoomOutMap
@@ -424,6 +426,8 @@ fun SettingsScreen() {
             }
 
             PermissionsSection(version = uiVersion)
+
+            SettingsDebugLogs(version = uiVersion)
 
             Spacer(Modifier.size(24.dp))
         }
@@ -985,6 +989,58 @@ private fun readPermissions(ctx: android.content.Context): List<PermInfo> {
 }
 
 // ------------------------------------------------------------ restart (A2)
+
+/**
+ * Owner-requested capture-time debug log browser: each screenshot share
+ * tails the app's logcat into a file for ~30s (crash stacks included);
+ * this section lists them and exports to Downloads on tap. Shown when
+ * logs exist.
+ */
+@Composable
+fun SettingsDebugLogs(version: Int) {
+    val context = LocalContext.current
+    val logs = remember(version) {
+        runCatching {
+            dev.kc4ca.doomshared.debug.DebugLog.savedLogs(context)
+        }.getOrDefault(emptyList())
+    }
+    if (logs.isEmpty()) return
+
+    Section(stringResource(R.string.settings_debug_section)) {
+        val shown = logs.take(6)
+        shown.forEachIndexed { i, f ->
+            Item(
+                icon = Icons.Rounded.BugReport,
+                isGroupFirst = i == 0,
+                isGroupLast = i == shown.lastIndex,
+                onClick = {
+                    // One-tap export to Downloads/Doomshared.
+                    runCatching {
+                        dev.kc4ca.doomshared.debug.DebugLog.export(context, f)
+                    }
+                },
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        f.name.removePrefix("share-").removeSuffix(".log"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                    )
+                    Text(
+                        "${(f.length() / 1024).coerceAtLeast(1)} KB",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    Icons.Rounded.Share,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
 
 /**
  * SystemUI restart via the device su provider — result surfaces as a

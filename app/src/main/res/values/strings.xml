@@ -83,4 +83,7 @@
     <string name="copy_keep_off">Kapalı</string>
     <string name="settings_module_scope_hint_systemui">SystemUI</string>
     <string name="settings_module_scope_hint_intentresolver">IntentResolver</string>
+
+    <!-- Debug logs (owner request) -->
+    <string name="settings_debug_section">Kayıtlar</string>
 </resources>

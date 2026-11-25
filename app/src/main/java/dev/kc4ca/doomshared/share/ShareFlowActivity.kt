@@ -57,6 +57,12 @@ class ShareFlowActivity : Activity() {
             lastHookHeartbeat = System.currentTimeMillis()
         }
 
+        // Owner-requested capture-time debug window: tail our own logcat
+        // into a file while the share resolves (bubble, deletion, any force
+        // close) so bugs are inspectable afterwards from settings.
+        runCatching {
+            dev.kc4ca.doomshared.debug.DebugLog.beginSession(this, session.id)
+        }
 
         val prefs = Prefs.get(this)
         if (!copyRequired(prefs, session.kind)) {
