@@ -29,6 +29,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -88,6 +89,9 @@ fun SettingsScreen() {
     var bubbleMode by remember { mutableStateOf(prefs.bubbleManualMode) }
     var autoScreens by remember { mutableStateOf(prefs.autoScreenshots) }
     var autoVideo by remember { mutableStateOf(prefs.autoRecordings) }
+    var holdMs by remember { mutableStateOf(prefs.holdThresholdMs.toFloat()) }
+    var bubbleTimeout by remember { mutableStateOf(prefs.bubbleTimeoutMs.toFloat()) }
+    var copyKeep by remember { mutableStateOf(prefs.copyKeepMs.toFloat()) }
 
     var overlayGranted by remember { mutableStateOf(BubbleController.canDrawOverlays(ctx)) }
     var notifGranted by remember {
@@ -144,6 +148,36 @@ fun SettingsScreen() {
                 ) { v ->
                     bubbleMode = v
                     prefs.bubbleManualMode = v
+                }
+            }
+
+            Section(stringResource(R.string.settings_timing_section)) {
+                SliderRow(
+                    title = stringResource(R.string.settings_hold_threshold),
+                    valueMs = holdMs,
+                    rangeMs = 250f..1500f,
+                    stepMs = 50f,
+                ) { v ->
+                    holdMs = v
+                    prefs.holdThresholdMs = v.toLong()
+                }
+                SliderRow(
+                    title = stringResource(R.string.settings_bubble_timeout),
+                    valueMs = bubbleTimeout,
+                    rangeMs = 5_000f..30_000f,
+                    stepMs = 1_000f,
+                ) { v ->
+                    bubbleTimeout = v
+                    prefs.bubbleTimeoutMs = v.toLong()
+                }
+                SliderRow(
+                    title = stringResource(R.string.settings_copy_keep),
+                    valueMs = copyKeep,
+                    rangeMs = 15_000f..300_000f,
+                    stepMs = 15_000f,
+                ) { v ->
+                    copyKeep = v
+                    prefs.copyKeepMs = v.toLong()
                 }
             }
 
@@ -251,6 +285,39 @@ fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChange: (Bool
         }
         Switch(checked = checked, onCheckedChange = onChange)
     }
+}
+
+/** Timing slider row: label + live ms readout + Slider. */
+@Composable
+fun SliderRow(
+    title: String,
+    valueMs: Float,
+    rangeMs: ClosedFloatingPointRange<Float>,
+    stepMs: Float,
+    onChange: (Float) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MT.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(
+                formatMs(valueMs),
+                style = MT.typography.bodySmall,
+                color = Color.Gray,
+            )
+        }
+        Slider(
+            value = valueMs,
+            onValueChange = onChange,
+            valueRange = rangeMs,
+            steps = ((rangeMs.endInclusive - rangeMs.start) / stepMs).toInt() - 1,
+        )
+    }
+}
+
+private fun formatMs(ms: Float): String = when {
+    ms >= 60_000f -> String.format("%.1f dk", ms / 60_000f)
+    ms >= 1_000f -> String.format("%.1f sn", ms / 1_000f)
+    else -> "${ms.toInt()} ms"
 }
 
 @Composable

@@ -26,6 +26,7 @@
     <string name="settings_title">Doomshared</string>
     <string name="settings_subtitle">Paylaş sonrası kaynak temizliği</string>
     <string name="settings_manuel_section">Manuel mod</string>
+    <string name="settings_timing_section">Zamanlama</string>
     <string name="settings_auto_section">Otomatik mod</string>
     <string name="settings_enable_bubble">Silme balonu</string>
     <string name="settings_enable_bubble_sub">Hedef açılınca basılı tutarak silme onayı göster</string>
