@@ -26,8 +26,11 @@ import kotlin.math.abs
  *    rests FREE where it stopped, anything half-morphed eases out (220ms
  *    quad) back to the nearest edge;
  *  - long-press runs the real hold curve at the user's real threshold, and
- *    on completion fires the REAL confirm choreography (vibrate 60 → 95ms
- *    beat → exit, vibrate 120 on the return glide);
+ *    on completion fires the REAL delete exit: vibrate 60 → 95ms beat → the
+ *    pill leaves the screen (free circle fades in place, docked pill slides
+ *    out its edge; 120ms confirmation beat as it vanishes) and the window
+ *    is REMOVED — a completed hold never pops back in "still red". The demo
+ *    reappears the next time a size slider is touched (update()).
  *  - …but it NEVER deletes: the completion hook set here is an overlay-owned
  *    visual-only watch — no session, no MediaStore, and no PanelState
  *    write. The demo's free placement lives in memory alone, so the user's
@@ -60,7 +63,7 @@ object SizePreviewOverlay {
     /** One anim slot at a time: inertia physics OR the dock glide (stopAnim()). */
     private var animRunnable: Runnable? = null
 
-    /** True while the confirm demo (exit + return choreography) is playing. */
+    /** True while the confirm-delete demo exit is playing (window about to vanish). */
     private var confirmPlaying = false
 
     /** Bumped by hide(): late confirm callbacks from a removed window die. */
@@ -200,7 +203,8 @@ object SizePreviewOverlay {
      * The demo interaction (owner request): drag glides with the live
      * pill↔circle morph and releases into REAL BubbleOverlay physics;
      * long-press warms the real hold curve; a completed hold plays the
-     * confirm exit and glides back — no deletion ever.
+     * delete exit and the pill disappears — no deletion ever (it comes
+     * back on the next slider touch).
      */
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     private fun attachDemoTouch(panel: HoldPanelView) {
@@ -448,11 +452,16 @@ object SizePreviewOverlay {
     // -------------------------------------------------------------- confirm
 
     /**
-     * The REAL confirm feel (owner request), demo-safe: haptic pop at the
+     * The REAL delete feel (owner feedback), demo-safe: haptic pop at the
      * completion instant (the same beat confirmHold uses: vibrate 60 → 95ms
-     * → exit), then the free circle fades in place / the docked pill slides
-     * out its edge — and a glide back in for continued sizing play
-     * (vibrate 120 on the return). No deletion, no session, ever.
+     * → exit), the pill then LEAVES THE SCREEN exactly like a real delete —
+     * free circle fades in place, docked pill slides out its edge — with a
+     * 120ms confirmation beat as it vanishes, and the window is removed
+     * (view=null + windowContext cleanup, like hide()). No return glide: a
+     * completed hold must make the icon disappear (owner UAT: it kept
+     * popping back in "still red"). No session, no MediaStore, ever; the
+     * demo reappears the next time the user plays a size slider
+     * (update → ensureWindow rebuilds it — nothing extra).
      */
     private fun playConfirmDemo(panel: HoldPanelView) {
         if (confirmPlaying || view !== panel) return
@@ -463,6 +472,27 @@ object SizePreviewOverlay {
         vibrate(wctx, 60)
         handler.postDelayed({
             if (gen != generation || view !== panel) return@postDelayed
+            // The real per-shape exit — and NO return: the demo pill
+            // vanishes on a completed hold (owner feedback R2).
+            val gone = Runnable {
+                if (gen != generation || view !== panel) return@Runnable
+                // Confirmation beat at the moment the pill is gone — the
+                // real "delete done" feel.
+                vibrate(wctx, 120)
+                val wm = windowContext?.getSystemService(WindowManager::class.java)
+                val ctx = windowContext
+                view = null
+                confirmPlaying = false
+                cancelHide()
+                // Deleted feel: the demo re-births DOCKED on the next slider
+                // touch — never back at the free spot it "deleted" from.
+                freeDemo = false
+                freeDemoCenterX = 0f
+                panel.onHoldConfirmed = null
+                panel.setOnTouchListener(null)
+                runCatching { wm?.removeViewImmediate(panel) }
+                if (ctx === windowContext) windowContext = null
+            }
             if (panel.isFree) {
                 // Real exitFade choreography for the free circle.
                 panel.animate()
@@ -470,23 +500,7 @@ object SizePreviewOverlay {
                     .scaleX(0.85f).scaleY(0.85f)
                     .setDuration(260)
                     .setInterpolator(exitInterp)
-                    .withEndAction {
-                        if (gen != generation || view !== panel) return@withEndAction
-                        vibrate(wctx, 120)
-                        panel.alpha = 0f
-                        panel.scaleX = 0.7f
-                        panel.scaleY = 0.7f
-                        panel.animate()
-                            .alpha(1f).scaleX(1f).scaleY(1f)
-                            .setDuration(300)
-                            .setInterpolator(enterInterp)
-                            .withEndAction {
-                                if (gen != generation || view !== panel) return@withEndAction
-                                confirmPlaying = false
-                                scheduleHide()
-                            }
-                            .start()
-                    }
+                    .withEndAction(gone)
                     .start()
             } else {
                 // Real exitSlide choreography for the docked pill.
@@ -496,22 +510,7 @@ object SizePreviewOverlay {
                     .alpha(0f)
                     .setDuration(360)
                     .setInterpolator(exitInterp)
-                    .withEndAction {
-                        if (gen != generation || view !== panel) return@withEndAction
-                        vibrate(wctx, 120)
-                        panel.translationX = if (currentBasisLeft) -outX else outX
-                        panel.animate()
-                            .translationX(0f)
-                            .alpha(1f)
-                            .setDuration(460)
-                            .setInterpolator(enterInterp)
-                            .withEndAction {
-                                if (gen != generation || view !== panel) return@withEndAction
-                                confirmPlaying = false
-                                scheduleHide()
-                            }
-                            .start()
-                    }
+                    .withEndAction(gone)
                     .start()
             }
         }, 95)
