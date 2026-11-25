@@ -146,6 +146,9 @@ object SizePreviewOverlay {
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.TOP or Gravity.LEFT
+                // Same full-rate request as the real bubble (the panel
+                // rate-caps overlays without an explicit preference).
+                preferredRefreshRate = windowContext?.display?.refreshRate ?: 120f
                 if (restoreFree) {
                     val center = freeDemoCenterX.coerceIn(flush, w - flush)
                     x = windowXForCenter(panel, center)

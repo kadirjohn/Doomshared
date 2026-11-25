@@ -114,6 +114,13 @@ internal class BubbleOverlay(
             gravity = Gravity.TOP or Gravity.LEFT
             x = windowXFor(view)
             y = (saved?.second ?: bottomLimit(view) / 2).coerceIn(0, bottomLimit(view))
+            // 120Hz feel (measured root cause): the panel classifies
+            // content without an explicit rate as frameRateCategory
+            // "normal" → 60Hz cap (DisplayInfo: renderFrameRate 120 but
+            // category normal=60/high=90). Request the display's own
+            // rate for this window so drags glide at full speed.
+            preferredRefreshRate = context.display?.refreshRate ?: 120f
+            preferredDisplayModeId = context.display?.mode?.modeId ?: 0
         }
 
         // Entrance: free bubbles fade+scale in place; docked ones slide in
@@ -469,7 +476,13 @@ internal class BubbleOverlay(
         val target = if (dockLeft) flush else w - flush
         val from = centerX
         val startTime = android.os.SystemClock.uptimeMillis()
-        val duration = 220L
+        // Owner: after an edge BOUNCE the re-dock read as sluggish. The
+        // bounce leaves only a short distance and
+        // the old flat 220ms made that tail crawl. Distance-scaled now:
+        // full-edge crossing keeps the familiar 220ms glide, short
+        // post-bounce hops get proportionally snappier docks.
+        val travel = abs(target - from)
+        val duration = (travel / (view.pillWidthPx * 3f)).coerceIn(0.35f, 1f) * 220L
 
         animRunnable = object : Runnable {
             override fun run() {

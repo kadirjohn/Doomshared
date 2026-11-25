@@ -44,12 +44,12 @@
     <!-- Zamanlama (A6) -->
     <string name="settings_timing_section">Zamanlama</string>
     <string name="settings_hold_threshold">Basılı tutma eşiği</string>
-    <string name="settings_bubble_timeout">Balon süresi</string>
+    <string name="settings_bubble_timeout">Baloncuk süresi</string>
     <string name="settings_copy_keep">Paylaşım kopyasını tutma süresi</string>
 
     <!-- Görünüm boyutu (A7) -->
     <string name="settings_size_section">Görünüm boyutu</string>
-    <string name="settings_panel_size">Balon boyutu</string>
+    <string name="settings_panel_size">Baloncuk boyutu</string>
     <string name="settings_icon_size">İkon boyutu</string>
 
     <!-- Otomatik mod (A8) -->
