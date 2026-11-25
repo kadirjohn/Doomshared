@@ -46,7 +46,6 @@ class HoldPanelView(
     private val panelHeightPx = 54f * density
     private val cornerRadiusPx = 29f * density
     private val iconSizePx = 33f * density
-    private val iconStrokePx = 1.75f * (iconSizePx / 24f) // SVG stroke at drawn scale
 
     /** Which screen edge the panel is docked to — drives C-head + fill direction. */
     var dockLeft: Boolean = false
@@ -351,6 +350,9 @@ class HoldPanelView(
         canvas.restore()
 
         // ---- Layer 8: backspace icon (scaled 24→33dp, NOT mirrored)
+        // canvas.scale grows the stroke to match the 1.75-unit SVG stroke at
+        // the drawn size automatically; the /(1-0.07t) compensation keeps the
+        // ON-SCREEN stroke weight constant while the icon shrinks with t.
         val iconScale = (iconSizePx / 24f) * (1f - 0.07f * t)
         canvas.save()
         canvas.translate(
@@ -358,7 +360,7 @@ class HoldPanelView(
             rect.centerY() - (24f * (iconScale)) / 2f,
         )
         canvas.scale(iconScale, iconScale)
-        iconPaint.strokeWidth = iconStrokePx / (iconSizePx / 24f) / (1f - 0.07f * t)
+        iconPaint.strokeWidth = 1.75f / (1f - 0.07f * t)
         iconPaint.color = iconColorFor(t)
         canvas.drawPath(iconBodyPath, iconPaint)
         canvas.drawPath(iconXPath, iconPaint)
