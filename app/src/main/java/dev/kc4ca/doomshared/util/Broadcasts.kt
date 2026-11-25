@@ -4,12 +4,14 @@ package dev.kc4ca.doomshared.util
  * Intent contract between the Vector module (running inside SystemUI /
  * IntentResolver processes) and the app.
  *
- * All module→app extras are validated by [dev.kc4ca.doomshared.share.ShareFlowActivity]:
- * sender package must be the system (uid match happens implicitly — receivers
- * are not exported; module calls through Xposed with system uid).
+ * The session ID travels on the outer chooser intent and ties the target
+ * callback to the exact capture share that created it.
  */
 object Broadcasts {
     const val ACTION_SHARE_STARTED = "dev.kc4ca.doomshared.SHARE_STARTED"
+    const val ACTION_TARGET_OPENED = "dev.kc4ca.doomshared.TARGET_OPENED"
+    const val EXTRA_CHOOSER_SESSION = "dev.kc4ca.doomshared.extra.CHOOSER_SESSION"
+    const val RESOLVER_PACKAGE = "com.android.intentresolver"
 
     /** Module observed that a capture Share action is starting. */
     const val ACTION_SYSTEM_SERVER_STARTED = "dev.kc4ca.doomshared.SYSTEM_SERVER_STARTED"

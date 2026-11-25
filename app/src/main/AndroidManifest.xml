@@ -65,15 +65,6 @@
             android:theme="@style/Theme.Doomshared.Transparent" />
 
         <service
-            android:name=".bubble.BubbleService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Share-complete deletion control bubble overlay" />
-        </service>
-
-        <service
             android:name=".cleanup.CleanupService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
@@ -88,7 +79,7 @@
 
         <receiver
             android:name=".share.TargetOpenedReceiver"
-            android:exported="false" />
+            android:exported="true" />
 
         <receiver
             android:name=".delete.DeleteDialogResultReceiver"
@@ -97,14 +88,6 @@
         <receiver
             android:name=".bubble.FallbackNotifier$KeepActionReceiver"
             android:exported="false" />
-
-        <activity
-            android:name=".share.TargetTrampolineActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:noHistory="true"
-            android:taskAffinity=""
-            android:theme="@style/Theme.Doomshared.Transparent" />
 
         <activity
             android:name=".notify.DeleteDialogTrampolineActivity"

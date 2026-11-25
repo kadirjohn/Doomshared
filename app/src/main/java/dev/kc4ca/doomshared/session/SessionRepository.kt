@@ -57,6 +57,18 @@ object SessionRepository {
             .filter { !isTerminal(it.stage) && it.session.source.uri.toString() == uriString }
             .maxByOrNull { it.session.startedAt }
 
+    /** Accept a single target signal for this chooser's prepared capture. */
+    fun acceptTargetOpened(sessionId: String, uriString: String): Entry? {
+        val entry = sessions[sessionId] ?: return null
+        if (entry.stage != SessionStage.AWAITING_TARGET ||
+            entry.session.startedAt < clock() - MAX_AGE_MS ||
+            entry.session.source.uri.toString() != uriString
+        ) return null
+
+        val opened = entry.copy(stage = SessionStage.TARGET_OPEN)
+        return if (sessions.replace(sessionId, entry, opened)) opened else null
+    }
+
     /** Advance stage with a one-way guard: terminal stages never change. */
     fun advance(id: String, to: SessionStage): Entry? {
         val current = sessions[id] ?: return null
