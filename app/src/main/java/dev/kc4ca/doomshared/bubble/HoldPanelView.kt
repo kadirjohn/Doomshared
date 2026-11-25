@@ -144,7 +144,7 @@ class HoldPanelView(
         )
     }
 
-    /** Edge-pill path:半 capsule head + flat top/bottom arms to the dock edge. */
+    /** Edge-pill path: half-capsule head + flat top/bottom arms to the dock edge. */
     private fun buildPanelPath() {
         panelPath.reset()
         val r = cornerRadiusPx
