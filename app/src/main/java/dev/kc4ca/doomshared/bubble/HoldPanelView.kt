@@ -1,380 +1,323 @@
 package dev.kc4ca.doomshared.bubble
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.Choreographer
-import android.view.MotionEvent
 import android.view.View
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.core.graphics.ColorUtils
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
-/**
- * The edge delete-confirm panel — native port of the HTML v3 design.
- *
- * Layers (drawn back→front every frame, all driven by one continuous t):
- *  1 neutral dark-grey gradient surface   (#36383F → #25272D)
- *  2 red gradient surface                 (#A94449 → #692C35, alpha=t)
- *  3 radial "directional fill" light from the screen edge (fillScale/fillOpacity)
- *  4 inner red glow                       (255,59,48 @ 0.20t)
- *  5 outer red glows                       (239,68,68 @ 0.40t ~24dp,
- *                                           255,82,82 @ 0.20t ~48dp)
- *  6 thin border                          (alpha 0.17 + 0.43t)
- *  7 top glass reflection strip
- *  8 large backspace icon (33dp, scale 1 - 0.07t)
- *
- * Geometry: edge pill — 82×54dp, round C-head on the screen-edge side, flat
- * arms running to the edge with zero inset. Mirrors horizontally when on the
- * left edge (icon NOT mirrored).
- *
- * The view itself does NOT handle touch — BubbleOverlay's drag
- * physics owns input; this class exposes [holdProgress] and the confirm
- * callback.
- */
+/** Draws the v3 overlay and advances the hold animation on display frames. */
 class HoldPanelView(
     context: Context,
     attrs: AttributeSet? = null,
 ) : View(context, attrs) {
 
     private val density = resources.displayMetrics.density
-    private val panelWidthPx = 82f * density
-    private val panelHeightPx = 54f * density
-    private val cornerRadiusPx = 29f * density
-    private val iconSizePx = 33f * density
+    private val shadowPaddingPx = dp(24f)
+    private val buttonWidthPx = dp(82f)
+    private val buttonHeightPx = dp(54f)
+    private val button = RectF()
+    private val silhouette = Path()
+    private val border = Path()
+    private val icon = PathParser().parsePathString(BACKSPACE_PATH).toPath().asAndroidPath()
 
-    /** Which screen edge the panel is docked to — drives C-head + fill direction. */
+    internal val slideDistancePx = buttonWidthPx + dp(20f)
+    internal val buttonLeftInsetPx: Float get() = if (dockLeft) 0f else shadowPaddingPx
+
     var dockLeft: Boolean = false
-        set(v) { field = v; computeStaticShaders() }
+        set(value) {
+            if (field == value) return
+            field = value
+            updateGeometry()
+            invalidate()
+        }
 
-    /** Monotonic clock for the hold math. */
-    private var holdStartUptime = 0L
-    private var holding = false
-
-    /** Continuous raw hold progress 0..1 — the ONLY state; visuals derive. */
+    var onHoldConfirmed: (() -> Unit)? = null
     var holdProgress: Float = 0f
         private set
-
-    /** One-shot confirm — fired exactly at t>=1, invalidated afterwards. */
-    var onHoldConfirmed: (() -> Unit)? = null
-    private var confirmedFired = false
-
-    /** Release decay animation runner (drives Choreographer frames). */
-    private var frameCallback: Choreographer.FrameCallback? = null
+    private var holdDurationMs = 500L
+    private var holdStartUptime = 0L
     private var lastFrameUptime = 0L
+    private var holding = false
+    private var frameScheduled = false
+    private val frameCallback = Choreographer.FrameCallback { animateHold() }
 
-    // Paints are allocated once; only color/alpha mutate per draw.
     private val surfacePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val redSurfacePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val innerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val outerGlow1Paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val outerGlow2Paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val redPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val shadowPaint = Paint()
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 1f * density
+        strokeWidth = dp(1f)
     }
-    private val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
+        strokeWidth = 1.75f
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
 
-    /** Panel path: capsule head toward the docked edge, flat arms to the edge. */
-    private val panelPath = Path()
-    private val rect = RectF()
+    private val fillShader = RadialGradient(
+        0f, 0f, 1f,
+        intArrayOf(0x80FF9B9B.toInt(), 0x52FF3B30, 0x1ADC2626, 0x00DC2626),
+        floatArrayOf(0f, 0.40f, 0.72f, 1f),
+        Shader.TileMode.CLAMP,
+    )
+    private val fillMatrix = Matrix()
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = fillShader }
 
-    /** Backspace icon paths — SVG verbatim from HTML v3, NOT mirrored. */
-    private val iconBodyPath = Path()
-    private val iconXPath = Path()
-
-    init {
-        computeStaticShaders()
-        buildIconPaths()
-        setLayerType(LAYER_TYPE_SOFTWARE, null) // radial gradients + glow need it
-    }
-
-    // ------------------------------------------------------------- geometry
+    private lateinit var neutralShadow: Bitmap
+    private lateinit var nearGlow: Bitmap
+    private lateinit var farGlow: Bitmap
+    private lateinit var innerGlow: Bitmap
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension(panelWidthPx.toInt() + glowPadding(), panelHeightPx.toInt() + glowPadding())
+        setMeasuredDimension(
+            resolveSize((buttonWidthPx + shadowPaddingPx).roundToInt(), widthMeasureSpec),
+            resolveSize((buttonHeightPx + 2f * shadowPaddingPx).roundToInt(), heightMeasureSpec),
+        )
     }
-
-    /** Outer glow needs breathing room inside this view's own bounds. */
-    private fun glowPadding(): Int = (48f * density).toInt()
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldh, oldh)
-        computeStaticShaders()
+        super.onSizeChanged(w, h, oldw, oldh)
+        updateGeometry()
     }
 
-    private fun computeStaticShaders() {
+    private fun updateGeometry() {
         if (width == 0 || height == 0) return
-        // Panel rect centered in the padded bounds.
-        val pad = glowPadding() * 0.5f
-        rect.set(pad, pad, pad + panelWidthPx, pad + panelHeightPx)
+        val left = minOf(buttonLeftInsetPx, width.toFloat())
+        val right = if (dockLeft) minOf(buttonWidthPx, width.toFloat()) else width.toFloat()
+        val top = minOf(shadowPaddingPx, height / 2f)
+        button.set(left, top, right, height - top)
+        if (button.isEmpty) return
 
-        // 1 neutral surface gradient — angled like the HTML.
-        surfacePaint.shader = LinearGradient(
-            rect.left, rect.top, rect.right, rect.bottom,
-            intArrayOf(Color.parseColor("#36383F"), Color.parseColor("#25272D")),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-
-        // 2 red surface gradient.
-        redSurfacePaint.shader = LinearGradient(
-            rect.left, rect.top, rect.right, rect.bottom,
-            intArrayOf(Color.parseColor("#A94449"), Color.parseColor("#692C35")),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-
-        // 7 glass reflection: subtle top strip.
-        glassPaint.shader = LinearGradient(
-            rect.left, rect.top, rect.left, rect.top + rect.height() * 0.42f,
-            intArrayOf(0x33FFFFFF.toInt(), 0x00FFFFFF),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-    }
-
-    /** Edge-pill path: half-capsule head + flat top/bottom arms to the dock edge. */
-    private fun buildPanelPath() {
-        panelPath.reset()
-        val r = cornerRadiusPx
-        val headX = if (dockLeft) rect.left else rect.right
-        val armEndX = if (dockLeft) rect.right else rect.left
-
-        panelPath.moveTo(armEndX, rect.top)
-        if (dockLeft) {
-            panelPath.lineTo(rect.right - r, rect.top)
-            panelPath.arcTo(RectF(rect.right - 2 * r, rect.top, rect.right, rect.bottom), -90f, 180f, false)
-            panelPath.lineTo(armEndX, rect.bottom)
+        val radius = minOf(dp(29f), button.height() / 2f, button.width())
+        val corners = if (dockLeft) {
+            floatArrayOf(0f, 0f, radius, radius, radius, radius, 0f, 0f)
         } else {
-            panelPath.lineTo(rect.left + r, rect.top)
-            panelPath.arcTo(RectF(rect.left, rect.top, rect.left + 2 * r, rect.bottom), -90f, -180f, false)
-            panelPath.lineTo(armEndX, rect.bottom)
+            floatArrayOf(radius, radius, 0f, 0f, 0f, 0f, radius, radius)
         }
-        panelPath.close()
+        silhouette.rewind()
+        silhouette.addRoundRect(button, corners, Path.Direction.CW)
+        buildOpenBorder(radius)
+
+        surfacePaint.shader = gradient(115.0, 0xEB36383F.toInt(), 0xEB25272D.toInt())
+        redPaint.shader = gradient(120.0, 0xFFA94449.toInt(), 0xFF692C35.toInt())
+        sheenPaint.shader = LinearGradient(
+            0f, button.top, 0f, button.bottom,
+            intArrayOf(0x29FFFFFF, 0x0AFFFFFF, 0x0D000000),
+            floatArrayOf(0f, 0.40f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+
+        neutralShadow = makeShadowMask(8f, if (dockLeft) 3f else -3f, 5f)
+        nearGlow = makeShadowMask(12f)
+        farGlow = makeShadowMask(21f)
+        innerGlow = makeShadowMask(8f, inner = true)
     }
 
-    /** Icon paths from the reference SVG (24×24), scaled at draw time. */
-    private fun buildIconPaths() {
-        iconBodyPath.reset()
-        iconXPath.reset()
-
-        // Body: M9.2 4.8h10.1A2.7 2.7 ...
-        // Scaled: map 24-unit SVG into our icon box with addRoundRect arcs.
-        // Simpler + exact: record with the SVG coordinates and scale in draw.
-        iconBodyPath.moveTo(9.2f, 4.8f)
-        iconBodyPath.lineTo(19.3f, 4.8f)
-        iconBodyPath.arcTo(RectF(16.6f, 4.8f, 22f, 10.2f), -90f, 90f, false)
-        iconBodyPath.lineTo(22f, 16.5f)
-        iconBodyPath.arcTo(RectF(16.6f, 13.8f, 22f, 19.2f), 0f, 90f, false)
-        iconBodyPath.lineTo(9.2f, 19.2f)
-        iconBodyPath.arcTo(RectF(4.57f, 12.9f, 9.83f, 18.05f), 53f, 127f, false)
-        iconBodyPath.lineTo(2.4f, 12.9f)
-        iconBodyPath.lineTo(4.74f, 6.6f)
-        iconBodyPath.arcTo(RectF(4.57f, 8.2f, 9.83f, 13.15f), -127f, -53f, false)
-        iconBodyPath.close()
-
-        // X: m12 9 6 6 m0-6-6 6 (two lines from 12,9)
-        iconXPath.moveTo(12f, 9f)
-        iconXPath.lineTo(18f, 15f)
-        iconXPath.moveTo(18f, 9f)
-        iconXPath.lineTo(12f, 15f)
+    private fun buildOpenBorder(outerRadius: Float) {
+        val inset = borderPaint.strokeWidth / 2f
+        val radius = (outerRadius - inset).coerceAtLeast(0f)
+        val top = button.top + inset
+        val bottom = button.bottom - inset
+        val farEdge = if (dockLeft) button.right - inset else button.left + inset
+        val arcLeft = if (dockLeft) farEdge - 2f * radius else farEdge
+        val arcRight = arcLeft + 2f * radius
+        val startAngle = if (dockLeft) -90f else 90f
+        val dockEdge = if (dockLeft) button.left else button.right
+        val firstArcTop = if (dockLeft) top else bottom - 2f * radius
+        val secondArcTop = if (dockLeft) bottom - 2f * radius else top
+        border.rewind()
+        border.moveTo(dockEdge, if (dockLeft) top else bottom)
+        border.arcTo(arcLeft, firstArcTop, arcRight, firstArcTop + 2f * radius, startAngle, 90f, false)
+        border.arcTo(arcLeft, secondArcTop, arcRight, secondArcTop + 2f * radius, startAngle + 90f, 90f, false)
+        border.lineTo(dockEdge, if (dockLeft) bottom else top)
     }
 
-    // ------------------------------------------------------------ hold state
-
-    fun startHold() {
-        holding = true
-        confirmedFired = false
-        holdStartUptime = android.os.SystemClock.uptimeMillis()
-        driveFrames()
+    private fun gradient(angle: Double, startColor: Int, endColor: Int): LinearGradient {
+        val radians = Math.toRadians(angle)
+        val dx = sin(radians).toFloat()
+        val dy = -cos(radians).toFloat()
+        val halfLength = (abs(dx * button.width()) + abs(dy * button.height())) / 2f
+        val x = dx * halfLength
+        val y = dy * halfLength
+        return LinearGradient(
+            button.centerX() - x, button.centerY() - y,
+            button.centerX() + x, button.centerY() + y,
+            startColor, endColor, Shader.TileMode.CLAMP,
+        )
     }
 
-    fun cancelHold() {
-        if (holding) {
-            holding = false
-            driveFrames() // continues as decay
+    /** Cache the soft edges on size or side changes so drawing a hold frame needs no new bitmaps. */
+    private fun makeShadowMask(
+        radius: Float,
+        offsetX: Float = 0f,
+        offsetY: Float = 0f,
+        inner: Boolean = false,
+    ): Bitmap {
+        val mask = Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8)
+        mask.density = Bitmap.DENSITY_NONE
+        val maskCanvas = Canvas(mask)
+        val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            maskFilter = BlurMaskFilter(dp(radius), BlurMaskFilter.Blur.NORMAL)
         }
+        if (inner) {
+            maskCanvas.clipPath(silhouette)
+            val outside = Path(silhouette).apply { toggleInverseFillType() }
+            maskCanvas.drawPath(outside, blurPaint)
+        } else {
+            maskCanvas.translate(dp(offsetX), dp(offsetY))
+            maskCanvas.drawPath(silhouette, blurPaint)
+        }
+        return mask
     }
+
+    internal fun hitsButton(x: Float, y: Float): Boolean = button.contains(x, y)
 
     fun setHoldDuration(ms: Long) {
         holdDurationMs = ms
     }
 
-    private var holdDurationMs = 500L
+    fun startHold() {
+        val now = SystemClock.uptimeMillis()
+        holdStartUptime = now
+        lastFrameUptime = now
+        holdProgress = 0f
+        holding = true
+        invalidate()
+        scheduleFrame()
+    }
 
-    // ----------------------------------------------------------- frame pump
+    fun cancelHold() {
+        if (!holding) return
+        holding = false
+        lastFrameUptime = SystemClock.uptimeMillis()
+        scheduleFrame()
+    }
 
-    private fun driveFrames() {
-        if (frameCallback == null) {
-            lastFrameUptime = android.os.SystemClock.uptimeMillis()
-            val cb = object : Choreographer.FrameCallback {
-                override fun doFrame(frameTimeNanos: Long) {
-                    val now = android.os.SystemClock.uptimeMillis()
-                    val dt = (now - lastFrameUptime) / 1000f
-                    lastFrameUptime = now
+    private fun scheduleFrame() {
+        if (frameScheduled) return
+        frameScheduled = true
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
 
-                    if (holding) {
-                        holdProgress =
-                            ((holdStartUptime.let { now - it }).toFloat() / holdDurationMs)
-                                .coerceIn(0f, 1f)
-                        if (holdProgress >= 1f && !confirmedFired) {
-                            confirmedFired = true
-                            holding = false
-                            frameCallback = null
-                            postInvalidateOnAnimation()
-                            onHoldConfirmed?.invoke()
-                            return
-                        }
-                    } else {
-                        // Release decay back to neutral.
-                        holdProgress = HoldCurve.decay(holdProgress, dt)
-                        if (holdProgress <= 0f) {
-                            holdProgress = 0f
-                            frameCallback = null
-                            postInvalidateOnAnimation()
-                            return
-                        }
-                    }
+    private fun animateHold() {
+        frameScheduled = false
+        val now = SystemClock.uptimeMillis()
+        holdProgress = if (holding) {
+            ((now - holdStartUptime).toFloat() / holdDurationMs).coerceIn(0f, 1f)
+        } else {
+            HoldCurve.decay(holdProgress, (now - lastFrameUptime) / 1000f)
+        }
+        lastFrameUptime = now
+        invalidate()
 
-                    postInvalidateOnAnimation()
-                    Choreographer.getInstance().postFrameCallback(this)
-                }
-            }
-            frameCallback = cb
-            Choreographer.getInstance().postFrameCallback(cb)
+        if (holding && holdProgress == 1f) {
+            holding = false
+            onHoldConfirmed?.invoke()
+        } else if (holding || holdProgress > 0f) {
+            scheduleFrame()
         }
     }
 
-    /** Stop the pump when hidden — no frames while invisible. */
     override fun onDetachedFromWindow() {
-        frameCallback?.let { Choreographer.getInstance().removeFrameCallback(it) }
-        frameCallback = null
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        frameScheduled = false
+        holding = false
+        holdProgress = 0f
         super.onDetachedFromWindow()
     }
 
-    // ----------------------------------------------------------------- draw
-
     override fun onDraw(canvas: Canvas) {
-        buildPanelPath()
-
+        if (button.isEmpty) return
         val t = HoldCurve.visual(holdProgress)
 
-        // ---- Layer 1: neutral surface (always visible)
-        canvas.drawPath(panelPath, surfacePaint)
-
-        // ---- Layer 2: red surface (alpha = t, continuous)
-        redSurfacePaint.alpha = (255 * fillAlphaForSurface(t)).toInt()
-        canvas.drawPath(panelPath, redSurfacePaint)
-
-        // ---- Layer 3: directional radial fill from the dock edge
-        val fillScale = 0.15f + 0.85f * t
-        val fillOpacity = 0.95f * t
-        val edgeX = if (dockLeft) rect.left else rect.right
-        val headCx = if (dockLeft) rect.left + cornerRadiusPx else rect.right - cornerRadiusPx
-        val radius = rect.width() * fillScale
-        fillPaint.shader = RadialGradient(
-            headCx, rect.centerY(), radius.coerceAtLeast(1f),
-            intArrayOf(
-                Color.argb((255 * fillOpacity).toInt(), 233, 79, 79),
-                Color.argb((255 * fillOpacity * 0.55f).toInt(), 169, 68, 73),
-                Color.TRANSPARENT,
-            ),
-            floatArrayOf(0f, 0.6f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-        canvas.save()
-        canvas.clipPath(panelPath)
-        canvas.drawCircle(headCx, rect.centerY(), radius, fillPaint)
-        canvas.restore()
-
-        // ---- Layer 4: inner glow
-        innerGlowPaint.shader = RadialGradient(
-            headCx, rect.centerY(), cornerRadiusPx * 1.35f,
-            Color.argb((255 * 0.20f * t).toInt(), 255, 59, 48),
-            Color.TRANSPARENT,
-            Shader.TileMode.CLAMP,
-        )
-        canvas.save()
-        canvas.clipPath(panelPath)
-        canvas.drawCircle(headCx, rect.centerY(), cornerRadiusPx * 1.35f, innerGlowPaint)
-        canvas.restore()
-
-        // ---- Layer 5: outer glow (soft, only if t>0 — alpha-scaled)
-        for ((paint, spreadDp, base) in listOf(
-            Triple(outerGlow1Paint, 24f, 0.40f),
-            Triple(outerGlow2Paint, 48f, 0.20f),
-        )) {
-            paint.shader = RadialGradient(
-                headCx, rect.centerY(), spreadDp * density,
-                intArrayOf(
-                    Color.argb((255 * base * t).toInt(), 239, 68, 68),
-                    Color.argb((255 * base * t * 0.35f).toInt(), 255, 82, 82),
-                    Color.TRANSPARENT,
-                ),
-                floatArrayOf(0f, 0.5f, 1f),
-                Shader.TileMode.CLAMP,
-            )
+        drawShadow(canvas, neutralShadow, Color.BLACK, 0.27f * (1f - t * 0.5f))
+        if (t > 0f) {
+            drawShadow(canvas, farGlow, 0xFFFF5252.toInt(), 0.20f * t)
+            drawShadow(canvas, nearGlow, 0xFFEF4444.toInt(), 0.40f * t)
         }
-        // draw glow OUTSIDE the panel clip so it bleeds past the pill edge
-        if (t > 0.01f) {
-            canvas.drawPath(panelPath, outerGlow1Paint) // shader fills circle, path Clips nothing
+
+        canvas.drawPath(silhouette, surfacePaint)
+        if (t > 0f) {
+            redPaint.alpha = alpha(t)
+            canvas.drawPath(silhouette, redPaint)
+            drawFill(canvas, t)
+            drawShadow(canvas, innerGlow, 0xFFFF3B30.toInt(), 0.20f * t)
         }
-        canvas.save()
-        if (t > 0.01f) canvas.drawCircle(headCx, rect.centerY(), 24f * density, outerGlow1Paint)
-        canvas.drawCircle(headCx, rect.centerY(), 48f * density, outerGlow2Paint)
-        canvas.restore()
+        canvas.drawPath(silhouette, sheenPaint)
 
-        // ---- Layer 6: border (alpha 0.17 + 0.43t)
-        borderPaint.color = Color.argb(((0.17f + 0.43f * t) * 255).toInt(), 255, 96, 96)
-        canvas.drawPath(panelPath, borderPaint)
-
-        // ---- Layer 7: top glass reflection
-        canvas.save()
-        canvas.clipPath(panelPath)
-        canvas.drawRect(rect.left, rect.top, rect.right, rect.top + rect.height() * 0.42f, glassPaint)
-        canvas.restore()
-
-        // ---- Layer 8: backspace icon (scaled 24→33dp, NOT mirrored)
-        // canvas.scale grows the stroke to match the 1.75-unit SVG stroke at
-        // the drawn size automatically; the /(1-0.07t) compensation keeps the
-        // ON-SCREEN stroke weight constant while the icon shrinks with t.
-        val iconScale = (iconSizePx / 24f) * (1f - 0.07f * t)
-        canvas.save()
-        canvas.translate(
-            rect.centerX() - (24f * (iconScale)) / 2f,
-            rect.centerY() - (24f * (iconScale)) / 2f,
-        )
-        canvas.scale(iconScale, iconScale)
-        iconPaint.strokeWidth = 1.75f / (1f - 0.07f * t)
-        iconPaint.color = iconColorFor(t)
-        canvas.drawPath(iconBodyPath, iconPaint)
-        canvas.drawPath(iconXPath, iconPaint)
-        canvas.restore()
+        val borderColor = ColorUtils.blendARGB(Color.WHITE, 0xFFF46F6F.toInt(), t)
+        borderPaint.color = withOpacity(borderColor, 0.17f + 0.43f * t)
+        canvas.drawPath(border, borderPaint)
+        drawIcon(canvas, t)
     }
 
-    /** Red-layer coverage on the surface: ramps with t only. */
-    private fun fillAlphaForSurface(t: Float): Float = t.coerceIn(0f, 1f)
-
-    /** Icon: light ink over red as t grows; slight red rim at high t. */
-    private fun iconColorFor(t: Float): Int {
-        val base = 0xF0
-        val alpha = (base * (1f - 0.15f * t)).toInt()
-        return Color.argb(255, base, base, base.coerceAtLeast(alpha))
+    private fun drawShadow(canvas: Canvas, mask: Bitmap, color: Int, opacity: Float) {
+        shadowPaint.color = withOpacity(color, opacity)
+        canvas.drawBitmap(mask, 0f, 0f, shadowPaint)
     }
 
-    // --------------------------------------------------------- touch passthrough
+    private fun drawFill(canvas: Canvas, t: Float) {
+        val fillWidth = button.width() * (0.15f + 0.85f * t)
+        val fillLeft = if (dockLeft) button.left else button.right - fillWidth
+        fillMatrix.setScale(fillWidth * ELLIPSE_RADIUS, button.height() * ELLIPSE_RADIUS)
+        fillMatrix.postTranslate(fillLeft + fillWidth / 2f, button.centerY())
+        fillShader.setLocalMatrix(fillMatrix)
+        fillPaint.alpha = alpha(t * 0.95f)
+        val save = canvas.save()
+        canvas.clipRect(fillLeft, button.top, fillLeft + fillWidth, button.bottom)
+        canvas.drawPath(silhouette, fillPaint)
+        canvas.restoreToCount(save)
+    }
 
-    /** BubbleOverlay handles touch and drag physics. */
-    override fun onTouchEvent(event: MotionEvent?): Boolean = false
+    private fun drawIcon(canvas: Canvas, t: Float) {
+        val scale = dp(33f) / 24f * (1f - 0.07f * t)
+        val centerX = button.centerX() + dp(if (dockLeft) 3.5f else -3.5f)
+        iconPaint.color = ColorUtils.blendARGB(0xFFEEF0F5.toInt(), 0xFFFFF0F0.toInt(), t)
+        iconPaint.setShadowLayer(
+            1.45f + 2.9f * t, 0f, 0.73f * (1f - t),
+            ColorUtils.blendARGB(0x33000000, 0xFFFFA8A8.toInt(), t),
+        )
+        val save = canvas.save()
+        canvas.translate(centerX - 12f * scale, button.centerY() - 12f * scale)
+        canvas.scale(scale, scale)
+        canvas.drawPath(icon, iconPaint)
+        canvas.restoreToCount(save)
+    }
+
+    private fun dp(value: Float): Float = value * density
+
+    private fun alpha(opacity: Float): Int = (255f * opacity).roundToInt()
+
+    private fun withOpacity(color: Int, opacity: Float): Int =
+        (color and 0x00FFFFFF) or (alpha(opacity) shl 24)
+
+    private companion object {
+        const val ELLIPSE_RADIUS = 0.7071068f
+        const val BACKSPACE_PATH =
+            "M9.2 4.8h10.1A2.7 2.7 0 0 1 22 7.5v9a2.7 2.7 0 0 1-2.7 2.7H9.2" +
+                "a2.7 2.7 0 0 1-2.06-.95L2.4 12.9a1.35 1.35 0 0 1 0-1.8" +
+                "l4.74-5.35A2.7 2.7 0 0 1 9.2 4.8Z M12 9l6 6m0-6-6 6"
+    }
 }

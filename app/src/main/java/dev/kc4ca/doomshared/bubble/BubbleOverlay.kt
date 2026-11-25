@@ -45,7 +45,9 @@ internal class BubbleOverlay(
 
     private val enterInterp = PathInterpolator(0.18f, 0.78f, 0.22f, 1f)
     private val exitInterp = PathInterpolator(0.42f, 0f, 0.78f, 0.30f)
+    private val snapDistancePx get() = (16f * resources.displayMetrics.density).toInt()
 
+    @SuppressLint("RtlHardcoded")
     fun show() {
         val prefs = Prefs.get(context)
         val view = HoldPanelView(context).apply {
@@ -53,6 +55,7 @@ internal class BubbleOverlay(
             setHoldDuration(prefs.holdThresholdMs)
             onHoldConfirmed = { confirmHold() }
         }
+        view.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -62,15 +65,17 @@ internal class BubbleOverlay(
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            // Docked to the remembered edge; restore last free position if any.
-            if (isLeftDock) gravity = Gravity.TOP or Gravity.START else gravity = Gravity.TOP or Gravity.END
+            // Drag and snap coordinates are always measured from the physical left edge.
+            gravity = Gravity.TOP or Gravity.LEFT
             val saved = PanelState.lastPosition(context)
-            x = saved?.first ?: 0
-            y = saved?.second ?: (resources.displayMetrics.heightPixels / 2)
+            val right = rightLimit(view)
+            val offset = (saved?.first ?: 0).coerceIn(0, right)
+            val edgeOffset = if (offset <= snapDistancePx) 0 else offset
+            x = if (isLeftDock) edgeOffset else right - edgeOffset
+            y = (saved?.second ?: bottomLimit(view) / 2).coerceIn(0, bottomLimit(view))
         }
 
-        val fromX = resources.displayMetrics.widthPixels * 0.25f
+        val fromX = view.slideDistancePx
         view.translationX = if (isLeftDock) -fromX else fromX
         view.alpha = 0f
 
@@ -110,13 +115,15 @@ internal class BubbleOverlay(
             if (closing) return@setOnTouchListener true
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    if (!panel.hitsButton(ev.x, ev.y)) return@setOnTouchListener false
                     stopPhysics()
                     downX = ev.rawX
                     downY = ev.rawY
                     lastTouchX = ev.rawX
                     lastTouchY = ev.rawY
                     movedFar = false
-                    vx = 0f; vy = 0f
+                    vx = 0f
+                    vy = 0f
                     cancelAutoDismiss()
 
                     // Progressive hold begins immediately; the panel drives its
@@ -126,7 +133,7 @@ internal class BubbleOverlay(
                 }
 
                 MotionEvent.ACTION_MOVE -> {
-                    val now = System.currentTimeMillis()
+                    val now = ev.eventTime
                     val dt = (now - (lastMoveTime.takeIf { it > 0 } ?: now)).coerceAtLeast(1L)
                     vx = vx * 0.6f + ((ev.rawX - lastTouchX) / dt * 16f) * 0.4f
                     vy = vy * 0.6f + ((ev.rawY - lastTouchY) / dt * 16f) * 0.4f
@@ -173,8 +180,8 @@ internal class BubbleOverlay(
     /** Same free-placement inertia settle as v0.2 (owner-requested, kept). */
     private fun startPhysics() {
         stopPhysics()
-        val params = panel?.layoutParams as? WindowManager.LayoutParams ?: return
         val v = panel ?: return
+        val params = v.layoutParams as? WindowManager.LayoutParams ?: return
 
         physicsRunnable = object : Runnable {
             override fun run() {
@@ -193,62 +200,54 @@ internal class BubbleOverlay(
                     handler.postDelayed(this, 16)
                 } else {
                     physicsRunnable = null
-                    // Soft snap to the nearest screen edge (spec: "kenara sıfır
-                    // birleşim"), THEN persist dock side + free position.
                     snapToEdge(params, v)
-                    persistPanelState(params, v)
                 }
             }
         }.also { handler.postDelayed(it, 16) }
     }
 
-    /**
-     * Gentle magnetic snap: when the panel settles within a capture band of a
-     * screen edge, animate it flush to that edge (x gravity already follows
-     * the dock side). Free placement is untouched beyond the band — the owner
-     * can still park the panel anywhere mid-screen.
-     */
-    private fun snapToEdge(params: WindowManager.LayoutParams, v: View) {
-        val dm = resources.displayMetrics
-        val capture = (16f * resources.displayMetrics.density).toInt()
-        var targetX = params.x
-
-        when {
-            params.x <= capture -> targetX = 0
-            params.x + v.width >= dm.widthPixels - capture ->
-                targetX = dm.widthPixels - v.width
-            else -> return // not near an edge: keep free position
+    private fun snapToEdge(params: WindowManager.LayoutParams, view: HoldPanelView) {
+        val right = rightLimit(view)
+        val dockLeft = params.x <= right - params.x
+        val nearestEdge = if (dockLeft) 0 else right
+        val nearEdge = kotlin.math.abs(params.x - nearestEdge) <= snapDistancePx
+        if (dockLeft != isLeftDock) {
+            // Preserve the visible button position when the shadow padding switches sides.
+            val buttonX = params.x + view.buttonLeftInsetPx
+            isLeftDock = dockLeft
+            view.dockLeft = dockLeft
+            params.x = (buttonX - view.buttonLeftInsetPx).toInt().coerceIn(0, right)
+            runCatching { wm.updateViewLayout(view, params) }
         }
 
-        if (targetX == params.x) return
+        if (!nearEdge || nearestEdge == params.x) {
+            persistPanelState(params, view)
+            return
+        }
         val fromX = params.x
         val startTime = android.os.SystemClock.uptimeMillis()
         val snapDuration = 180L
 
-        val snapRunnable = object : Runnable {
+        physicsRunnable = object : Runnable {
             override fun run() {
                 val t = ((android.os.SystemClock.uptimeMillis() - startTime)
                     .toFloat() / snapDuration).coerceIn(0f, 1f)
                 val eased = 1f - (1f - t) * (1f - t) // ease-out quad
-                params.x = (fromX + (targetX - fromX) * eased).toInt()
-                runCatching { wm.updateViewLayout(v, params) }
-                if (t < 1f) handler.postDelayed(this, 16) else persistPanelState(params, v)
+                params.x = (fromX + (nearestEdge - fromX) * eased).toInt()
+                runCatching { wm.updateViewLayout(view, params) }
+                if (t < 1f) {
+                    handler.postDelayed(this, 16)
+                } else {
+                    physicsRunnable = null
+                    persistPanelState(params, view)
+                }
             }
-        }
-        handler.postDelayed(snapRunnable, 16)
+        }.also { handler.postDelayed(it, 16) }
     }
 
-    /** Position + dock-side persistence (owner spec: konum kaydetme). */
-    private fun persistPanelState(params: WindowManager.LayoutParams, v: View) {
-        val dm = resources.displayMetrics
-        val center = params.x + v.width / 2
-        val dockLeftNow = center <= dm.widthPixels / 2
-        if (dockLeftNow != isLeftDock) {
-            isLeftDock = dockLeftNow
-            PanelState.setDockLeft(context, dockLeftNow)
-            v.post { panel?.dockLeft = dockLeftNow }
-        }
-        PanelState.setPosition(context, params.x, params.y)
+    private fun persistPanelState(params: WindowManager.LayoutParams, view: View) {
+        val offset = if (isLeftDock) params.x else rightLimit(view) - params.x
+        PanelState.savePosition(context, isLeftDock, offset, params.y)
     }
 
     private fun stopPhysics() {
@@ -256,19 +255,19 @@ internal class BubbleOverlay(
         physicsRunnable = null
     }
 
-    private fun clampToScreen(params: WindowManager.LayoutParams, v: View): Pair<Boolean, Boolean> {
-        val dm = resources.displayMetrics
-        var hitX = false
-        var hitY = false
-        if (params.x < 0) { params.x = 0; hitX = true }
-        if (params.y < 0) { params.y = 0; hitY = true }
-        if (params.x + v.width > dm.widthPixels) {
-            params.x = dm.widthPixels - v.width; hitX = true
-        }
-        if (params.y + v.height > dm.heightPixels) {
-            params.y = dm.heightPixels - v.height; hitY = true
-        }
-        return hitX to hitY
+    private fun rightLimit(view: View): Int =
+        (resources.displayMetrics.widthPixels - view.measuredWidth).coerceAtLeast(0)
+
+    private fun bottomLimit(view: View): Int =
+        (resources.displayMetrics.heightPixels - view.measuredHeight).coerceAtLeast(0)
+
+    private fun clampToScreen(params: WindowManager.LayoutParams, view: View): Pair<Boolean, Boolean> {
+        val x = params.x.coerceIn(0, rightLimit(view))
+        val y = params.y.coerceIn(0, bottomLimit(view))
+        val clipped = (x != params.x) to (y != params.y)
+        params.x = x
+        params.y = y
+        return clipped
     }
 
     // ----------------------------------------------------------- confirm
@@ -296,7 +295,7 @@ internal class BubbleOverlay(
     }
 
     private fun exitSlide(view: HoldPanelView) {
-        val exitX = resources.displayMetrics.widthPixels * 0.25f
+        val exitX = view.slideDistancePx
         view.animate()
             .translationX(if (isLeftDock) -exitX else exitX)
             .alpha(0f)

@@ -10,4 +10,8 @@
         <item name="android:windowNoTitle">true</item>
         <item name="android:backgroundDimEnabled">false</item>
     </style>
+
+    <style name="Theme.Doomshared.DeleteRequest" parent="Theme.Doomshared.Transparent">
+        <item name="android:windowDisablePreview">true</item>
+    </style>
 </resources>

@@ -20,20 +20,18 @@ object PanelState {
     fun isDockLeft(context: Context): Boolean =
         prefs(context).getBoolean(KEY_DOCK_LEFT, false)
 
-    fun setDockLeft(context: Context, left: Boolean) {
-        prefs(context).edit().putBoolean(KEY_DOCK_LEFT, left).apply()
-    }
-
+    /** Horizontal offset in pixels from the saved dock edge, then top offset. */
     fun lastPosition(context: Context): Pair<Int, Int>? {
         val sp = prefs(context)
         if (!sp.getBoolean(KEY_HAS_POS, false)) return null
         return sp.getInt(KEY_LAST_X, 0) to sp.getInt(KEY_LAST_Y, 0)
     }
 
-    fun setPosition(context: Context, x: Int, y: Int) {
+    fun savePosition(context: Context, dockLeft: Boolean, edgeOffset: Int, top: Int) {
         prefs(context).edit()
-            .putInt(KEY_LAST_X, x)
-            .putInt(KEY_LAST_Y, y)
+            .putBoolean(KEY_DOCK_LEFT, dockLeft)
+            .putInt(KEY_LAST_X, edgeOffset)
+            .putInt(KEY_LAST_Y, top)
             .putBoolean(KEY_HAS_POS, true)
             .apply()
     }

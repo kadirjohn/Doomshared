@@ -6,12 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 
-/**
- * Routes the MediaStore delete-request dialog result to the coordinator.
- * The dialog's result PendingIntent carries the activity result code
- * (RESULT_OK = -1) as its data — as with the standard
- * MediaStore.createWriteRequest flow.
- */
+/** Routes the MediaStore consent activity's result to the deletion coordinator. */
 class DeleteDialogResultReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {

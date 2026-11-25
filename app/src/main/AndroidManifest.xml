@@ -94,8 +94,8 @@
             android:name=".notify.DeleteDialogTrampolineActivity"
             android:excludeFromRecents="true"
             android:exported="false"
-            android:noHistory="true"
-            android:theme="@style/Theme.Doomshared.Transparent" />
+            android:taskAffinity=""
+            android:theme="@style/Theme.Doomshared.DeleteRequest" />
 
         <activity
             android:name=".bubble.ConfirmDeleteActivity"

@@ -1,24 +1,26 @@
 package dev.kc4ca.doomshared.notify
 
 import android.Manifest
-import android.app.PendingIntent
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dev.kc4ca.doomshared.DoomsharedApp
 import dev.kc4ca.doomshared.R
+import dev.kc4ca.doomshared.delete.DeleteDialogResultReceiver
 import dev.kc4ca.doomshared.delete.DeletionCoordinator
 
 /**
  * Single notification surface.
  *
  *  - Result notifications (deleted / failed) — best effort.
- *  - Delete-request dialog launcher (deletion without MANAGE_MEDIA grant).
+ *  - MediaStore consent launcher when the provider requires a delete request.
  */
 object ResultNotifier {
 
@@ -63,7 +65,11 @@ object ResultNotifier {
         val intent = Intent(context, DeleteDialogTrampolineActivity::class.java).apply {
             putExtra(EXTRA_SENDER, sender)
             putExtra(DeletionCoordinator.EXTRA_SESSION_ID, sessionId)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION,
+            )
         }
         runCatching { context.startActivity(intent) }
             .onFailure {
@@ -75,72 +81,50 @@ object ResultNotifier {
     const val EXTRA_SENDER = "sender_intent_sender"
 }
 
-/**
- * Hosts the MediaStore delete-request dialog. Transparent, no history. The
- * dialog's own fill-in/result is routed through the result PendingIntent we
- * hand to startIntentSenderForResult — the system copies the activity result
- * code into it, and the broadcast receiver feeds the coordinator.
- */
-class DeleteDialogTrampolineActivity : android.app.Activity() {
+/** Receives the MediaStore result from a transparent task separate from Settings. */
+class DeleteDialogTrampolineActivity : Activity() {
 
-    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
 
-        val sender = if (Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableExtra(ResultNotifier.EXTRA_SENDER, IntentSender::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(ResultNotifier.EXTRA_SENDER)
-        }
+        val sender = intent.getParcelableExtra(ResultNotifier.EXTRA_SENDER, IntentSender::class.java)
         val sessionId = intent.getStringExtra(DeletionCoordinator.EXTRA_SESSION_ID)
 
         if (sender == null || sessionId == null) {
-            finish()
+            sessionId?.let(DeletionCoordinator::markKept)
+            closeConsentTask()
             return
         }
+        if (savedInstanceState != null) return
 
-        // The system delete dialog reports its outcome via onActivityResult with
-        // therequestCode; no result PendingIntent is needed.
         runCatching {
             startIntentSenderForResult(sender, REQUEST_DELETE, null, 0, 0, 0)
         }.onFailure {
-            Log.w(TAG, "startIntentSender failed: ${it.message}")
-            // Route an explicit CANCELED so the session doesn't dangle in DELETE_REQUESTED.
-            val canceled = Intent(DeletionCoordinator.ACTION_DELETE_DIALOG_RESULT).apply {
-                setClass(
-                    this@DeleteDialogTrampolineActivity,
-                    dev.kc4ca.doomshared.delete.DeleteDialogResultReceiver::class.java,
-                )
-                putExtra(DeletionCoordinator.EXTRA_SESSION_ID, sessionId)
-                putExtra(
-                    DeletionCoordinator.EXTRA_DIALOG_RESULT_CODE,
-                    android.app.Activity.RESULT_CANCELED,
-                )
-            }
-            sendBroadcast(canceled)
-            finish()
+            Log.w(TAG, "startIntentSender failed", it)
+            DeletionCoordinator.markKept(sessionId)
+            closeConsentTask()
         }
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_DELETE) {
-            val sessionId = intent.getStringExtra(DeletionCoordinator.EXTRA_SESSION_ID)
-            Log.i(TAG, "delete dialog closed rc=$resultCode session=$sessionId")
-            if (sessionId != null) {
-                val b = Intent(DeletionCoordinator.ACTION_DELETE_DIALOG_RESULT).apply {
-                    setClass(
-                        this@DeleteDialogTrampolineActivity,
-                        dev.kc4ca.doomshared.delete.DeleteDialogResultReceiver::class.java,
-                    )
-                    putExtra(DeletionCoordinator.EXTRA_SESSION_ID, sessionId)
-                    putExtra(DeletionCoordinator.EXTRA_DIALOG_RESULT_CODE, resultCode)
-                }
-                sendBroadcast(b)
+        if (requestCode != REQUEST_DELETE) return
+        val sessionId = intent.getStringExtra(DeletionCoordinator.EXTRA_SESSION_ID)
+        if (sessionId != null) {
+            val result = Intent(DeletionCoordinator.ACTION_DELETE_DIALOG_RESULT).apply {
+                setClass(this@DeleteDialogTrampolineActivity, DeleteDialogResultReceiver::class.java)
+                putExtra(DeletionCoordinator.EXTRA_SESSION_ID, sessionId)
+                putExtra(DeletionCoordinator.EXTRA_DIALOG_RESULT_CODE, resultCode)
             }
+            sendBroadcast(result)
         }
-        finish()
+        closeConsentTask()
+    }
+
+    private fun closeConsentTask() {
+        if (isTaskRoot) finishAndRemoveTask() else finish()
     }
 
     companion object {
