@@ -169,35 +169,15 @@ class DoomsharedModule : XposedModule() {
         }
 
         /**
-         * Redesign B5: attempt the copy swap BEFORE the launch. Returns the
-         * rewritten intent or null (caller keeps the original pristine).
+         * Redesign B5 — DISABLED after live B0 measurement (see
+         * info/ note): startActivityAsCaller launches as SystemUI uid and
+         * AMS checks the COPIED URI grant against that uid with a transfer
+         * path our grantUriPermission cannot satisfy (SecurityException for
+         * every target, every grant route a/b/c). Re-enabling requires a
+         * different exchange mechanism in v2. Until then: observe only,
+         * share flows stay on the ORIGINAL uri (the always-working path).
          */
-        private fun prepareRewrite(chain: Chain): Intent? {
-            val activity = chain.getThisObject() as? Activity ?: return null
-            val chooser = activity.intent ?: return null
-            if (chooser.action != Intent.ACTION_CHOOSER) return null
-            val sessionId = chooser.getStringExtra(Broadcasts.EXTRA_CHOOSER_SESSION) ?: return null
-
-            val targetIntent = chain.getArg(0) as? Intent ?: return null
-            if (targetIntent.action != Intent.ACTION_SEND || targetIntent.hasExtra("edit_source")) return null
-            val (uri, mime) = unwrap(targetIntent) ?: return null
-            if (!mime.startsWith("image/")) return null // recordings out of B scope
-            val targetPkg = targetIntent.component?.packageName
-                ?: targetIntent.`package` ?: return null
-
-            val claim = ShareEventForwarder.claimCopy(activity, sessionId, uri.toString(), targetPkg)
-            if (claim !is CopyClaim.Served) return null
-
-            val rewritten = rewriteForCopy(targetIntent, claim)
-            if (rewritten != null) {
-                servedCache[sessionId] = true
-                DoomsharedModule.instance?.log(
-                    LOG_INFO, LOG_TAG,
-                    "stream swapped to copy for $sessionId → $targetPkg (${claim.mode})",
-                )
-            }
-            return rewritten
-        }
+        private fun prepareRewrite(chain: Chain): Intent? = null
 
         private fun observe(chain: Chain) {
             val activity = chain.getThisObject() as? Activity ?: return
