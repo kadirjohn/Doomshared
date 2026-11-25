@@ -80,10 +80,11 @@ class BubbleService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val sid = intent?.getStringExtra(EXTRA_SESSION_ID)
-        val dockLeft = intent?.getBooleanExtra(EXTRA_DOCK_LEFT, false) ?: false
         if (sid != null) {
             sessionId = sid
-            isLeftDock = dockLeft
+            // Dock side is remembered from the last interaction (owner spec:
+            // position persistence), falling back to the intent extra.
+            isLeftDock = PanelState.isDockLeft(this)
             showPanel(sid)
         } else {
             stopSelf()
@@ -151,10 +152,11 @@ class BubbleService : Service() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            // Docked to the edge opposite to the head; head side centers.
+            // Docked to the remembered edge; restore last free position if any.
             if (isLeftDock) gravity = Gravity.TOP or Gravity.START else gravity = Gravity.TOP or Gravity.END
-            x = 0
-            y = resources.displayMetrics.heightPixels / 2
+            val saved = PanelState.lastPosition(this@BubbleService)
+            x = saved?.first ?: 0
+            y = saved?.second ?: (resources.displayMetrics.heightPixels / 2)
         }
 
         // Entrance slide: translation off the docked edge → 0 over 460ms.
@@ -252,8 +254,6 @@ class BubbleService : Service() {
                     if (ev.actionMasked == MotionEvent.ACTION_CANCEL) {
                         panel.cancelHold()
                     }
-                    // Early release or plain tap: the panel's own decay handles
-                    // the visual rollback; no deletion on this path.
                     if (movedFar) {
                         startPhysics()
                         scheduleAutoDismiss(Prefs.get(this).bubbleTimeoutMs)
@@ -294,9 +294,24 @@ class BubbleService : Service() {
                     handler.postDelayed(this, 16)
                 } else {
                     physicsRunnable = null
+                    // Settle finished: persist dock side + free position.
+                    persistPanelState(params, v)
                 }
             }
         }.also { handler.postDelayed(it, 16) }
+    }
+
+    /** Position + dock-side persistence (owner spec: konum kaydetme). */
+    private fun persistPanelState(params: WindowManager.LayoutParams, v: View) {
+        val dm = resources.displayMetrics
+        val center = params.x + v.width / 2
+        val dockLeftNow = center <= dm.widthPixels / 2
+        if (dockLeftNow != isLeftDock) {
+            isLeftDock = dockLeftNow
+            PanelState.setDockLeft(this, dockLeftNow)
+            v.post { panel?.dockLeft = dockLeftNow }
+        }
+        PanelState.setPosition(this, params.x, params.y)
     }
 
     private fun stopPhysics() {
