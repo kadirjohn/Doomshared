@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Bundle
 import android.util.Log
 import dev.kc4ca.doomshared.copy.ShareCopyManager
+import dev.kc4ca.doomshared.session.CaptureKind
 import dev.kc4ca.doomshared.session.SessionRepository
 import dev.kc4ca.doomshared.session.SessionStage
 import dev.kc4ca.doomshared.session.ShareSession
@@ -47,10 +48,33 @@ class ShareFlowActivity : Activity() {
             finish()
             return
         }
-        SessionRepository.put(session, SessionStage.PREPARING)
 
+        val prefs = Prefs.get(this)
+        if (!copyRequired(prefs, session.kind)) {
+            // Observer architecture: the receiver reads the ORIGINAL uri —
+            // the temp copy only serves as the auto-delete readiness gate.
+            // Manual mode / auto-off sessions never auto-delete, so a copy
+            // would be pure IO waste (GB-scale for recordings).
+            SessionRepository.put(session, SessionStage.AWAITING_TARGET)
+            Log.i(TAG, "no copy needed for ${session.id} (kind: ${session.kind})")
+            finish()
+            return
+        }
+
+        SessionRepository.put(session, SessionStage.PREPARING)
         prepareCopyAsync(session)
         finish()
+    }
+
+    /**
+     * The copy exists for exactly one purpose: the auto-delete readiness
+     * gate (manual-mode deletion is user-confirmed so the user has chosen
+     * to break the share themselves; auto mode must not). Only sessions
+     * that could auto-delete pay for the copy.
+     */
+    private fun copyRequired(prefs: Prefs, kind: CaptureKind): Boolean = when (kind) {
+        CaptureKind.SCREENSHOT -> !prefs.bubbleManualMode && prefs.autoScreenshots
+        CaptureKind.SCREEN_RECORDING -> !prefs.bubbleManualMode && prefs.autoRecordings
     }
 
     private fun prepareCopyAsync(session: ShareSession) {
