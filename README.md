@@ -4,7 +4,7 @@ Android'de ekran görüntüsü veya ekran kaydı paylaşıldıktan sonra cihazda
 
 **Mimari:** Kotlin uygulaması + Vector/LSPosed modülü (libxposed API 101)
 **Hedef cihazlar:** Xiaomi 15 Ultra (Neoteric OS / Android 17) + Pixel 9
-**Durum:** v0.1.0 — canlı doğrulanmış prototip
+**Durum:** v0.2.0 — canlı doğrulanmış prototip (gözlemci mimari, sürekli morph balonu, otomatik mod, boyut önizlemesi)
 
 ## Ne yapıyor
 
