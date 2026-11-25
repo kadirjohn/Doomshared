@@ -199,9 +199,6 @@ fun SettingsScreen() {
     var iconScale by remember { mutableStateOf(prefs.iconScalePercent) }
     var copyKeepMs by remember { mutableStateOf(snapCopyKeep(prefs.copyKeepMs)) }
 
-    // ⋮ menu (hoisted here, not global)
-    var menuOpen by remember { mutableStateOf(false) }
-
     // Restart via menu or status card
     var restartBusy by remember { mutableStateOf(false) }
 
@@ -254,22 +251,14 @@ fun SettingsScreen() {
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
                 actions = {
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = null)
-                    }
-                    DropdownMenu(
-                        expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false },
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.settings_restart_systemui)) },
-                            leadingIcon = {
-                                Icon(Icons.Rounded.RestartAlt, contentDescription = null)
-                            },
-                            onClick = {
-                                menuOpen = false
-                                restart()
-                            },
+                    // Owner: the ⋮ menu held exactly ONE action — replaced by
+                    // a plain reload icon (simpler, less busy top bar).
+                    IconButton(onClick = { restart() }, enabled = !restartBusy) {
+                        Icon(
+                            Icons.Rounded.RestartAlt,
+                            contentDescription = stringResource(
+                                R.string.settings_restart_systemui,
+                            ),
                         )
                     }
                 },

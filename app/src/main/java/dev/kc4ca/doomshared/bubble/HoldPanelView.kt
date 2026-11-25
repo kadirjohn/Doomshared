@@ -146,6 +146,43 @@ class HoldPanelView(
     var onHoldConfirmed: (() -> Unit)? = null
     var holdProgress: Float = 0f
         private set
+
+    /**
+     * Entrance BREATH (owner request, iPhone-camera-yellow): while the
+     * bubble glides in, the backspace icon glows amber and then settles
+     * back to its resting grey — a non-verbal 'you can hold-me' cue.
+     * Fully independent of the red hold curve (which stays untouched).
+     */
+    var introBreath: Float = 0f
+        private set
+    private var introStartUptime = 0L
+    private var introRunning = false
+    private val introDurationMs = 1400L
+
+    fun startIntroBreath() {
+        introStartUptime = SystemClock.uptimeMillis()
+        introRunning = true
+        scheduleFrame()
+    }
+
+    private fun stepIntro() {
+        val p = ((SystemClock.uptimeMillis() - introStartUptime)
+            .toFloat() / introDurationMs).coerceIn(0f, 1f)
+        // Fast amber flash (first third, ease-out), then a slow settle
+        // back to the resting grey — like a small breath.
+        introBreath = if (p < 0.33f) {
+            val q = p / 0.33f
+            q * (1f - q / 2f) // fast rise with easing
+        } else {
+            val q = (p - 0.33f) / 0.67f
+            (1f - (1f - (1f - q) * (1f - q))).coerceAtLeast(0f) // settle
+        }
+        if (p >= 1f) {
+            introBreath = 0f
+            introRunning = false
+        }
+    }
+
     private var holdDurationMs = 500L
     private var holdStartUptime = 0L
     private var lastFrameUptime = 0L
@@ -371,6 +408,8 @@ class HoldPanelView(
 
     fun startHold() {
         val now = SystemClock.uptimeMillis()
+        introRunning = false
+        introBreath = 0f
         holdStartUptime = now
         lastFrameUptime = now
         holdProgress = 0f
@@ -400,13 +439,14 @@ class HoldPanelView(
         } else {
             HoldCurve.decay(holdProgress, (now - lastFrameUptime) / 1000f)
         }
+        if (introRunning) stepIntro()
         lastFrameUptime = now
         invalidate()
 
         if (holding && holdProgress == 1f) {
             holding = false
             onHoldConfirmed?.invoke()
-        } else if (holding || holdProgress > 0f) {
+        } else if (holding || holdProgress > 0f || introRunning) {
             scheduleFrame()
         }
     }
@@ -475,12 +515,22 @@ class HoldPanelView(
         // continuous, so the icon never pops.
         val nudge = (1f - morphT) * dp(3.5f) * panelScale * (if (basisLeft) 1f else -1f)
         val centerX = button.centerX() + nudge
-        iconPaint.color = ColorUtils.blendARGB(0xFFEEF0F5.toInt(), 0xFFFFF0F0.toInt(), t)
+        // Base: resting grey → red-hold tint. The intro breath blends the
+        // amber glow FIRST (never together with the red — startHold cancels
+        // the breath, so the two never compete).
+        val baseGrey = ColorUtils.blendARGB(0xFFEEF0F5.toInt(), 0xFFFFF0F0.toInt(), t)
+        iconPaint.color = if (introBreath > 0f) {
+            // iPhone-camera amber: bright warm yellow with a hint of orange.
+            ColorUtils.blendARGB(baseGrey, 0xFFFFCC33.toInt(), introBreath)
+        } else baseGrey
         // Shadow metrics in GRID units too: the 24-unit canvas scale below
         // turns them into the design's visual proportions at any icon size.
+        val shadowColor = ColorUtils.blendARGB(0x33000000, 0xFFFFA8A8.toInt(), t)
         iconPaint.setShadowLayer(
             1.45f + 2.9f * t, 0f, 0.73f * (1f - t),
-            ColorUtils.blendARGB(0x33000000, 0xFFFFA8A8.toInt(), t),
+            if (introBreath > 0f) ColorUtils.blendARGB(
+                shadowColor, 0x66FFCC33.toInt(), introBreath,
+            ) else shadowColor,
         )
         val save = canvas.save()
         canvas.translate(centerX - 12f * scale, button.centerY() - 12f * scale)

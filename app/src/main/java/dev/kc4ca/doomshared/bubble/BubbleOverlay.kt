@@ -153,6 +153,12 @@ internal class BubbleOverlay(
                 .start()
         }
 
+        // Owner-requested entrance breath: the backspace icon flashes
+        // iPhone-camera amber while gliding in, then settles to grey —
+        // the 'you can hold me' cue. Runs beside the entrance animation;
+        // a hold cancels it instantly (the red curve takes over).
+        view.startIntroBreath()
+
         attachTouch(view)
         scheduleAutoDismiss(prefs.bubbleTimeoutMs)
         registerScreenOffGuard()
