@@ -80,16 +80,42 @@ class BubbleService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val sid = intent?.getStringExtra(EXTRA_SESSION_ID)
-        if (sid != null) {
-            sessionId = sid
-            // Dock side is remembered from the last interaction (owner spec:
-            // position persistence), falling back to the intent extra.
-            isLeftDock = PanelState.isDockLeft(this)
-            showPanel(sid)
-        } else {
+            ?: run {
+                // Module passes the SOURCE URI when it starts us directly from
+                // the resolver (no session id it could know); resolve here.
+                val uri = intent?.getStringExtra(EXTRA_SOURCE_URI)
+                if (uri != null) {
+                    val entry = SessionRepository.findByUri(uri)
+                    if (entry == null || SessionRepository.isTerminal(entry.stage)) {
+                        Log.w(TAG, "FGS start: no open session for uri=$uri — stopping")
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                    SessionRepository.advance(entry.session.id, SessionStage.TARGET_OPEN)
+                    startPanelFlow(entry.session.id)
+                    return START_NOT_STICKY
+                }
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        // Target-trampoline style start with explicit session id.
+        val entry = SessionRepository.get(sid)
+        if (entry == null || SessionRepository.isTerminal(entry.stage)) {
+            Log.w(TAG, "FGS start: session $sid missing/terminal — stopping")
             stopSelf()
+            return START_NOT_STICKY
         }
+        SessionRepository.advance(sid, SessionStage.TARGET_OPEN)
+        startPanelFlow(sid)
         return START_NOT_STICKY
+    }
+
+    private fun startPanelFlow(sid: String) {
+        sessionId = sid
+        // Dock side is remembered from the last interaction (owner spec:
+        // position persistence), falling back to the intent extra.
+        isLeftDock = PanelState.isDockLeft(this)
+        showPanel(sid)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -461,5 +487,6 @@ class BubbleService : Service() {
         private const val FGS_ID = 9001
         const val EXTRA_SESSION_ID = "session_id"
         const val EXTRA_DOCK_LEFT = "dock_left"
+        const val EXTRA_SOURCE_URI = "source_uri"
     }
 }

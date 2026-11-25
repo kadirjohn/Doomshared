@@ -2,6 +2,7 @@ package dev.kc4ca.doomshared.xposed
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import java.util.UUID
@@ -31,7 +32,7 @@ internal object ShareEventForwarder {
     const val ACTION_TARGET_OPENED = "dev.kc4ca.doomshared.TARGET_OPENED_TRAMPOLINE"
 
     private const val TARGET_ACTIVITY = "$APP_PKG.share.ShareFlowActivity"
-    private const val TARGET_TRAMPOLINE = "$APP_PKG.share.TargetTrampolineActivity"
+    private const val BUBBLE_SERVICE = "$APP_PKG.bubble.BubbleService"
 
     private const val EXTRA_SESSION_ID = "session_id"
     private const val EXTRA_SOURCE_URI = "source_uri"
@@ -61,20 +62,32 @@ internal object ShareEventForwarder {
     /**
      * IntentResolver/SystemUI → app: target actually launched.
      *
-     * Delivery: explicit activity trampoline (NOT a broadcast — explicit
-     * broadcasts from the resolver process to the app's non-exported
-     * receiver proved unreliable on this ROM, while starting the app's
-     * non-exported activities from the same privileged caller demonstrably
-     * works: the SHARE_STARTED path uses exactly that and lands each time).
+     * Delivery evolution (live-tested on device):
+     *  1. explicit broadcast — never received (cross-process, unreliable here)
+     *  2. activity trampoline — silently dropped: background-activity-launch
+     *     restrictions abort the resolver's startActivity (the SHARE_STARTED
+     *     path works from SYSTEMUI because its process holds the visible
+     *     window; the resolver's does NOT once the target comes up)
+     *  3. startForegroundService to BubbleService — chosen: FGS starts are
+     *     exempt from BAL, and the bubble service is the destination anyway.
+     *     The service resolves the session by URI and runs the whole manual/
+     *     auto flow (auto-mode needs no overlay at all).
      */
     fun forwardTargetOpened(ctx: Context, uri: String) {
-        val intent = Intent(ACTION_TARGET_OPENED).apply {
-            setClassName(APP_PKG, TARGET_TRAMPOLINE)
+        val intent = Intent().apply {
+            setClassName(APP_PKG, BUBBLE_SERVICE)
             putExtra(EXTRA_SOURCE_URI, uri)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         }
-        runCatching { ctx.startActivity(intent) }
-            .onFailure { err(TAG) { "target-opened forward failed: ${it.message}" } }
+        info { "forwarding target-opened via FGS: $uri" }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 26) {
+                ctx.startForegroundService(intent)
+            } else {
+                ctx.startService(intent)
+            }
+        }.onFailure {
+            err(TAG) { "target-opened FGS forward failed: ${it.message}" }
+        }
     }
 
     // --------------------------------------------------------------- dedup
