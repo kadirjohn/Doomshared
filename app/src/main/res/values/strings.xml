@@ -87,6 +87,7 @@
     <!-- Debug logs (owner request) -->
     <string name="settings_debug_section">Kayıtlar</string>
     <string name="settings_debug_entry_count">%1$d kayıt · son: %2$s</string>
+    <string name="settings_debug_none_yet">Henüz kayıt yok — sayfayı aç</string>
     <string name="debug_page_title">Hata ayıklama kayıtları</string>
     <string name="debug_zip_share">Zip paylaş</string>
     <string name="debug_zipping">Arşivleniyor…</string>

@@ -87,6 +87,7 @@
     <!-- Debug logs (owner request) -->
     <string name="settings_debug_section">Logs</string>
     <string name="settings_debug_entry_count">%1$d logs · latest: %2$s</string>
+    <string name="settings_debug_none_yet">No logs yet — open the page</string>
     <string name="debug_page_title">Debug logs</string>
     <string name="debug_zip_share">Share zip</string>
     <string name="debug_zipping">Archiving…</string>

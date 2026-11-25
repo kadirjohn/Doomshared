@@ -1001,8 +1001,9 @@ fun SettingsDebugLogs(version: Int) {
         runCatching { dev.kc4ca.doomshared.debug.DebugLog.savedLogs(context) }
             .getOrDefault(emptyList())
     }
-    if (logs.isEmpty()) return
 
+    // Always visible (owner could not find it when empty): the row opens
+    // the page even with zero logs — the page explains the capture flow.
     Section(stringResource(R.string.settings_debug_section)) {
         Item(
             icon = Icons.Rounded.BugReport,
@@ -1020,11 +1021,15 @@ fun SettingsDebugLogs(version: Int) {
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
-                    stringResource(
-                        R.string.settings_debug_entry_count,
-                        logs.size,
-                        logs.first().name.removePrefix("share-").removeSuffix(".log"),
-                    ),
+                    if (logs.isEmpty()) {
+                        stringResource(R.string.settings_debug_none_yet)
+                    } else {
+                        stringResource(
+                            R.string.settings_debug_entry_count,
+                            logs.size,
+                            logs.first().name.removePrefix("share-").removeSuffix(".log"),
+                        )
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
