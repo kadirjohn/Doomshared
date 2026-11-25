@@ -1,7 +1,10 @@
 package dev.kc4ca.doomshared.bubble
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.PixelFormat
 import android.os.CountDownTimer
 import android.os.Handler
@@ -143,6 +146,38 @@ internal class BubbleOverlay(
 
         attachTouch(view)
         scheduleAutoDismiss(prefs.bubbleTimeoutMs)
+        registerScreenOffGuard()
+    }
+
+    /**
+     * Test plan §"Paylaşım sırasında ekran kilitlenmesi": when the screen
+     * turns off while the bubble is up, close it SILENTLY and keep the
+     * source — a delete-confirm bubble must not linger over the lock
+     * screen (sensitive-media disclosure) and lock itself never deletes.
+     */
+    private fun registerScreenOffGuard() {
+        val view = panel ?: return
+        context.registerReceiver(
+            screenOffReceiver,
+            IntentFilter(Intent.ACTION_SCREEN_OFF),
+        )
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {}
+            override fun onViewDetachedFromWindow(v: View) {
+                v.removeOnAttachStateChangeListener(this)
+                runCatching { context.unregisterReceiver(screenOffReceiver) }
+            }
+        })
+    }
+
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (closing) return
+            closing = true
+            stopAnim()
+            SessionRepository.advance(sessionId, SessionStage.KEPT)
+            panel?.let { exitFade(it) }
+        }
     }
 
     fun dismiss() {
