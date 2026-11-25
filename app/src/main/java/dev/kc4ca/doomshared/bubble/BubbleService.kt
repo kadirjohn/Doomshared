@@ -294,11 +294,49 @@ class BubbleService : Service() {
                     handler.postDelayed(this, 16)
                 } else {
                     physicsRunnable = null
-                    // Settle finished: persist dock side + free position.
+                    // Soft snap to the nearest screen edge (spec: "kenara sıfır
+                    // birleşim"), THEN persist dock side + free position.
+                    snapToEdge(params, v)
                     persistPanelState(params, v)
                 }
             }
         }.also { handler.postDelayed(it, 16) }
+    }
+
+    /**
+     * Gentle magnetic snap: when the panel settles within a capture band of a
+     * screen edge, animate it flush to that edge (x gravity already follows
+     * the dock side). Free placement is untouched beyond the band — the owner
+     * can still park the panel anywhere mid-screen.
+     */
+    private fun snapToEdge(params: WindowManager.LayoutParams, v: View) {
+        val dm = resources.displayMetrics
+        val capture = (16f * resources.displayMetrics.density).toInt()
+        var targetX = params.x
+
+        when {
+            params.x <= capture -> targetX = 0
+            params.x + v.width >= dm.widthPixels - capture ->
+                targetX = dm.widthPixels - v.width
+            else -> return // not near an edge: keep free position
+        }
+
+        if (targetX == params.x) return
+        val fromX = params.x
+        val startTime = android.os.SystemClock.uptimeMillis()
+        val snapDuration = 180L
+
+        val snapRunnable = object : Runnable {
+            override fun run() {
+                val t = ((android.os.SystemClock.uptimeMillis() - startTime)
+                    .toFloat() / snapDuration).coerceIn(0f, 1f)
+                val eased = 1f - (1f - t) * (1f - t) // ease-out quad
+                params.x = (fromX + (targetX - fromX) * eased).toInt()
+                runCatching { wm.updateViewLayout(v, params) }
+                if (t < 1f) handler.postDelayed(this, 16) else persistPanelState(params, v)
+            }
+        }
+        handler.postDelayed(snapRunnable, 16)
     }
 
     /** Position + dock-side persistence (owner spec: konum kaydetme). */
