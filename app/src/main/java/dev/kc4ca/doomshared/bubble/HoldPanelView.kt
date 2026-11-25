@@ -32,7 +32,7 @@ import android.view.View
  * arms running to the edge with zero inset. Mirrors horizontally when on the
  * left edge (icon NOT mirrored).
  *
- * The view itself does NOT handle touch — BubbleService's existing drag
+ * The view itself does NOT handle touch — BubbleOverlay's drag
  * physics owns input; this class exposes [holdProgress] and the confirm
  * callback.
  */
@@ -207,13 +207,6 @@ class HoldPanelView(
         }
     }
 
-    /** Confirmed panels freeze at 1.0 until the service hides them. */
-    fun freezeConfirmed() {
-        holding = false
-        holdProgress = 1f
-        postInvalidateOnAnimation()
-    }
-
     fun setHoldDuration(ms: Long) {
         holdDurationMs = ms
     }
@@ -238,7 +231,10 @@ class HoldPanelView(
                         if (holdProgress >= 1f && !confirmedFired) {
                             confirmedFired = true
                             holding = false
+                            frameCallback = null
+                            postInvalidateOnAnimation()
                             onHoldConfirmed?.invoke()
+                            return
                         }
                     } else {
                         // Release decay back to neutral.
@@ -379,6 +375,6 @@ class HoldPanelView(
 
     // --------------------------------------------------------- touch passthrough
 
-    /** BubbleService owns all touch handling (drag physics); the panel just draws. */
+    /** BubbleOverlay handles touch and drag physics. */
     override fun onTouchEvent(event: MotionEvent?): Boolean = false
 }

@@ -242,63 +242,42 @@ class SessionRepositoryTest {
         assertNotNull(SessionRepository.get("overflow"))
     }
 
-    // -------------------------------------------------------- findByUri
-
-    /**
-     * findByUri is the v0.2 join key: the resolver-side TARGET_OPENED event
-     * carries only the source URI — it must resolve to the most recent open
-     * session with that URI, never to a terminal one (a stale resurrecting
-     * callback must not re-trigger anything).
-     */
     @Test
-    fun `findByUri returns most recent non-terminal session for uri`() {
-        val old = session("older", startedAt = fakeNow)
-        val fresh = session("newer", startedAt = fakeNow + 50)
-        // Same source URI for both.
-        SessionRepository.put(old.copy(source = old.source))
-        SessionRepository.put(fresh.copy(source = fresh.source))
+    fun `target signal opens only its own chooser session once`() {
+        val first = session("first")
+        val second = session("second").copy(source = first.source)
+        val uri = first.source.uri.toString()
+        SessionRepository.put(first, SessionStage.AWAITING_TARGET)
+        SessionRepository.put(second, SessionStage.AWAITING_TARGET)
 
-        // Advance only the true flow's early session (same uri here; craft distinct uris):
-        SessionRepository.clearForTesting()
-
-        val uriA = Uri.parse("content://media/external/images/media/100")
-        val uriB = Uri.parse("content://media/external/images/media/101")
-        val a1 = ShareSession(
-            id = "a1", source = MediaIdentity(uriA, 42, "external", "image/png"),
-            kind = CaptureKind.SCREENSHOT, startedAt = fakeNow,
-        )
-        val a2 = ShareSession(
-            id = "a2", source = MediaIdentity(uriA, 42, "external", "image/png"),
-            kind = CaptureKind.SCREENSHOT, startedAt = fakeNow + 10,
-        )
-        val b = ShareSession(
-            id = "b", source = MediaIdentity(uriB, 42, "external", "image/png"),
-            kind = CaptureKind.SCREENSHOT, startedAt = fakeNow + 20,
-        )
-        SessionRepository.put(a1, SessionStage.ABORTED_COPY) // terminal
-        SessionRepository.put(a2, SessionStage.AWAITING_TARGET)
-        SessionRepository.put(b, SessionStage.AWAITING_TARGET)
-
-        val hit = SessionRepository.findByUri(uriA.toString())
-        assertNotNull(hit)
-        assertEquals("must match the non-terminal one, not the terminal", "a2", hit!!.session.id)
-
-        val hitB = SessionRepository.findByUri(uriB.toString())
-        assertNotNull(hitB)
-        assertEquals("b", hitB!!.session.id)
+        assertEquals(first, SessionRepository.acceptTargetOpened(first.id, uri)?.session)
+        assertNull(SessionRepository.acceptTargetOpened(first.id, uri))
+        assertEquals(SessionStage.TARGET_OPEN, SessionRepository.get(first.id)?.stage)
+        assertEquals(SessionStage.AWAITING_TARGET, SessionRepository.get(second.id)?.stage)
     }
 
     @Test
-    fun `findByUri returns null for unknown or all-terminal uris`() {
-        val uriC = Uri.parse("content://media/external/video/media/9")
-        SessionRepository.put(
-            ShareSession(
-                id = "c", source = MediaIdentity(uriC, 42, "external", "video/mp4"),
-                kind = CaptureKind.SCREEN_RECORDING, startedAt = fakeNow,
-            ),
-            SessionStage.DELETED_VERIFIED,
-        )
-        assertNull("terminal-only uri must not resolve", SessionRepository.findByUri(uriC.toString()))
-        assertNull("unknown uri must not resolve", SessionRepository.findByUri("content://media/external/images/media/9999"))
+    fun `target signal rejects a different source uri or unknown session`() {
+        val capture = session("capture")
+        SessionRepository.put(capture, SessionStage.AWAITING_TARGET)
+
+        assertNull(SessionRepository.acceptTargetOpened(capture.id, session("other").source.uri.toString()))
+        assertNull(SessionRepository.acceptTargetOpened("unknown", capture.source.uri.toString()))
+        assertEquals(SessionStage.AWAITING_TARGET, SessionRepository.get(capture.id)?.stage)
+    }
+
+    @Test
+    fun `target signal cannot open unprepared aborted or expired sessions`() {
+        val capture = session("capture")
+        val uri = capture.source.uri.toString()
+        SessionRepository.put(capture, SessionStage.PREPARING)
+        assertNull(SessionRepository.acceptTargetOpened(capture.id, uri))
+        SessionRepository.advance(capture.id, SessionStage.ABORTED_COPY)
+        assertNull(SessionRepository.acceptTargetOpened(capture.id, uri))
+
+        val expired = session("expired")
+        SessionRepository.put(expired, SessionStage.AWAITING_TARGET)
+        fakeNow += 10L * 60 * 1000 + 1
+        assertNull(SessionRepository.acceptTargetOpened(expired.id, expired.source.uri.toString()))
     }
 }

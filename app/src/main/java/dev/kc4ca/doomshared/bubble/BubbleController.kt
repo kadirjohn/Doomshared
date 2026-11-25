@@ -19,7 +19,7 @@ object BubbleController {
         if (canDrawOverlays(appContext)) {
             val attached = runCatching {
                 val display = appContext.getSystemService(DisplayManager::class.java)
-                    .getDisplay(Display.DEFAULT_DISPLAY) ?: error("default display unavailable")
+                    ?.getDisplay(Display.DEFAULT_DISPLAY) ?: error("default display unavailable")
                 val windowContext = appContext.createWindowContext(
                     display, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null,
                 )

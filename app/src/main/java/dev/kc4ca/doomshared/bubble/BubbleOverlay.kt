@@ -2,13 +2,13 @@ package dev.kc4ca.doomshared.bubble
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.CountDownTimer
 import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.VibratorManager
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -26,7 +26,7 @@ internal class BubbleOverlay(
     private val sessionId: String,
     private val onClosed: (BubbleOverlay) -> Unit,
 ) {
-    private val wm = context.getSystemService(WindowManager::class.java)
+    private val wm = requireNotNull(context.getSystemService(WindowManager::class.java))
     private val resources get() = context.resources
     private var panel: HoldPanelView? = null
     private var isLeftDock = PanelState.isDockLeft(context)
@@ -46,7 +46,6 @@ internal class BubbleOverlay(
     private val enterInterp = PathInterpolator(0.18f, 0.78f, 0.22f, 1f)
     private val exitInterp = PathInterpolator(0.42f, 0f, 0.78f, 0.30f)
 
-    @SuppressLint("ClickableViewAccessibility")
     fun show() {
         val prefs = Prefs.get(context)
         val view = HoldPanelView(context).apply {
@@ -315,7 +314,9 @@ internal class BubbleOverlay(
         view.onHoldConfirmed = null
         view.setOnTouchListener(null)
         view.animate().cancel()
-        wm.removeViewImmediate(view)
+        runCatching { wm.removeViewImmediate(view) }.onFailure {
+            Log.w("Doomshared.Bubble", "could not detach edge panel for $sessionId", it)
+        }
         onClosed(this)
     }
 
@@ -340,7 +341,7 @@ internal class BubbleOverlay(
     }
 
     private fun vibrate(ms: Long) {
-        val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
-        vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+        context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            ?.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
     }
 }

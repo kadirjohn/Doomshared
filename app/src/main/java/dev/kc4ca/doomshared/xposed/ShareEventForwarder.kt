@@ -11,10 +11,7 @@ internal object ShareEventForwarder {
     private const val TAG = "Doomshared.Fwd"
     private const val APP_PKG = "dev.kc4ca.doomshared"
 
-    fun forwardShareStarted(ctx: Context, chooser: Intent, uri: String, mime: String, kind: String) {
-        // Nested ContextImpl overloads may see the same chooser launch.
-        if (chooser.hasExtra(Broadcasts.EXTRA_CHOOSER_SESSION)) return
-
+    fun forwardShareStarted(ctx: Context, uri: String, mime: String, kind: String): String {
         val sessionId = UUID.randomUUID().toString()
         val event = Intent(Broadcasts.ACTION_SHARE_STARTED).apply {
             setClassName(APP_PKG, "$APP_PKG.share.ShareFlowActivity")
@@ -25,10 +22,9 @@ internal object ShareEventForwarder {
             putExtra(Broadcasts.EXTRA_USER_HASH, Process.myUserHandle().hashCode())
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         }
-        chooser.putExtra(Broadcasts.EXTRA_CHOOSER_SESSION, sessionId)
-        runCatching { ctx.startActivity(event) }.onFailure {
-            DoomsharedModule.instance?.log(6, TAG, "share-started delivery failed", it)
-        }
+        ctx.startActivity(event)
+        DoomsharedModule.instance?.log(4, TAG, "capture share started for $sessionId")
+        return sessionId
     }
 
     fun forwardTargetOpened(ctx: Context, sessionId: String, uri: String) {

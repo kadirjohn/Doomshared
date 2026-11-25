@@ -16,11 +16,12 @@ import dev.kc4ca.doomshared.util.Broadcasts
 class TargetOpenedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Broadcasts.ACTION_TARGET_OPENED) return
-        val senderUid = sentFromUid
-        if (sentFromPackage != Broadcasts.RESOLVER_PACKAGE || senderUid < 0 ||
+        val senderUid = getSentFromUid()
+        val senderPackage = getSentFromPackage()
+        if (senderPackage != Broadcasts.RESOLVER_PACKAGE || senderUid < 0 ||
             UserHandle.getUserHandleForUid(senderUid) != Process.myUserHandle()
         ) {
-            Log.w(TAG, "rejected target signal without same-user resolver identity")
+            Log.w(TAG, "rejected target signal from package=$senderPackage uid=$senderUid")
             return
         }
 

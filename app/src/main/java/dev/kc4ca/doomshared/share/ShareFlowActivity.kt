@@ -1,7 +1,6 @@
 package dev.kc4ca.doomshared.share
 
 import android.app.Activity
-import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import dev.kc4ca.doomshared.copy.ShareCopyManager
@@ -9,7 +8,6 @@ import dev.kc4ca.doomshared.session.SessionRepository
 import dev.kc4ca.doomshared.session.SessionStage
 import dev.kc4ca.doomshared.session.ShareSession
 import dev.kc4ca.doomshared.settings.Prefs
-import dev.kc4ca.doomshared.util.Broadcasts
 
 /**
  * Invisible headless activity: the module starts it when the user hits Share

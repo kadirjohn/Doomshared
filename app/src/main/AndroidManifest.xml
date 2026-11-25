@@ -79,7 +79,8 @@
 
         <receiver
             android:name=".share.TargetOpenedReceiver"
-            android:exported="true" />
+            android:exported="true"
+            android:permission="android.permission.START_ACTIVITY_AS_CALLER" />
 
         <receiver
             android:name=".delete.DeleteDialogResultReceiver"
