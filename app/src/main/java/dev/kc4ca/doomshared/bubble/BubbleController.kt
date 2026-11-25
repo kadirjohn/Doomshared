@@ -20,14 +20,15 @@ object BubbleController {
 
     private const val TAG = "Doomshared.BubbleCtrl"
 
-    fun show(context: Context, sessionId: String) {
+    fun show(context: Context, sessionId: String, dockLeft: Boolean = false) {
         if (canDrawOverlays(context)) {
             val i = Intent(context, BubbleService::class.java).apply {
                 putExtra(EXTRA_SESSION_ID, sessionId)
+                putExtra(EXTRA_DOCK_LEFT, dockLeft)
             }
             runCatching {
                 context.startForegroundService(i)
-                Log.i(TAG, "bubble service started for $sessionId")
+                Log.i(TAG, "bubble service started for $sessionId dockLeft=$dockLeft")
             }.onFailure {
                 Log.w(TAG, "bubble service failed: ${it.message}; falling back to notification")
                 FallbackNotifier.show(context, sessionId)
@@ -42,4 +43,5 @@ object BubbleController {
         if (Build.VERSION.SDK_INT >= 23) Settings.canDrawOverlays(context) else false
 
     const val EXTRA_SESSION_ID = "session_id"
+    const val EXTRA_DOCK_LEFT = "dock_left"
 }
