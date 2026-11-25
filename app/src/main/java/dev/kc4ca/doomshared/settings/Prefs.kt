@@ -58,6 +58,20 @@ class Prefs private constructor(ctx: Context) {
         get() = sp.getBoolean(KEY_HOOK_ACTIVE, false)
         set(v) = sp.edit().putBoolean(KEY_HOOK_ACTIVE, v).apply()
 
+    /**
+     * Panel size preference, percent of the density-adjusted default
+     * (handoff §1). Default 100 = the automatic default; existing installs
+     * keep their untouched preference as 100.
+     */
+    var panelScalePercent: Int
+        get() = sp.getInt(KEY_PANEL_SCALE, 100)
+        set(v) = sp.edit().putInt(KEY_PANEL_SCALE, v).apply()
+
+    /** Icon size preference, percent of the panel-relative default (handoff §1). */
+    var iconScalePercent: Int
+        get() = sp.getInt(KEY_ICON_SCALE, 100)
+        set(v) = sp.edit().putInt(KEY_ICON_SCALE, v).apply()
+
     companion object {
         /** MUST match the name the module opens with getRemotePreferences. */
         const val FILE_NAME = "doomshared_remote"
@@ -70,6 +84,8 @@ class Prefs private constructor(ctx: Context) {
         const val KEY_COPY_KEEP_MS = "copy_keep_ms"
         const val KEY_HOOK_HEARTBEAT = "hook_heartbeat"
         const val KEY_HOOK_ACTIVE = "hook_active"
+        const val KEY_PANEL_SCALE = "panel_scale_percent"
+        const val KEY_ICON_SCALE = "icon_scale_percent"
 
         @Volatile private var instance: Prefs? = null
 

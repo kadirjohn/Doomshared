@@ -20,7 +20,17 @@ import dev.kc4ca.doomshared.settings.Prefs
 import dev.kc4ca.doomshared.session.SessionRepository
 import dev.kc4ca.doomshared.session.SessionStage
 
-/** A short-lived edge panel attached to an application-overlay window context. */
+/**
+ * A short-lived delete-confirm bubble attached to an application-overlay
+ * window context.
+ *
+ * Shape states (handoff §3): FREE = full circle mid-screen; DOCK_LEFT /
+ * DOCK_RIGHT = half-pill flush to the screen edge, rounded inner end.
+ * The free/docked decision is physical: offset 0 = docked.
+ *
+ * Confirmation animation (handoff §4): the FREE circle fades out gently
+ * in place; docked shapes keep the v3 edge slide-out (360ms exit curve).
+ */
 internal class BubbleOverlay(
     private val context: Context,
     private val sessionId: String,
@@ -30,6 +40,8 @@ internal class BubbleOverlay(
     private val resources get() = context.resources
     private var panel: HoldPanelView? = null
     private var isLeftDock = PanelState.isDockLeft(context)
+    /** True while the panel sits mid-screen (not flush to either edge). */
+    private var isFree = false
     private var closing = false
 
     private val handler = Handler(Looper.getMainLooper())
@@ -47,15 +59,35 @@ internal class BubbleOverlay(
     private val exitInterp = PathInterpolator(0.42f, 0f, 0.78f, 0.30f)
     private val snapDistancePx get() = (16f * resources.displayMetrics.density).toInt()
 
-    @SuppressLint("RtlHardcoded")
+    @SuppressLint("RtlHardcased", "RtlHardcoded")
     fun show() {
         val prefs = Prefs.get(context)
         val view = HoldPanelView(context).apply {
-            dockLeft = isLeftDock
             setHoldDuration(prefs.holdThresholdMs)
+            setPanelScale(prefs.panelScalePercent)
+            setIconScale(prefs.iconScalePercent)
             onHoldConfirmed = { confirmHold() }
         }
+
+        // Restore the persisted position — it decides the shape. Set the shape
+        // BEFORE measuring: FREE and docked windows measure differently (square
+        // vs pill+glow slit, see HoldPanelView.onMeasure), so the limits must
+        // be computed against the real window size.
+        val saved = PanelState.lastPosition(context)
+        isLeftDock = saved == null || PanelState.isDockLeft(context)
+
+        // Physically docked = flush (offset 0). Free = positive edge offset.
+        // Clamp against a generous bound first; the real clamp happens after
+        // measure, when the window width is known.
+        val offset0 = (saved?.first ?: 0).coerceAtLeast(0)
+        isFree = offset0 > snapDistancePx
+        val edgeOffset0 = if (isFree) offset0 else 0
+
+        view.setShapeForPosition(free = isFree, dockLeft = isLeftDock)
         view.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+
+        val right = rightLimit(view)
+        val edgeOffset = edgeOffset0.coerceIn(0, right)
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -67,27 +99,39 @@ internal class BubbleOverlay(
         ).apply {
             // Drag and snap coordinates are always measured from the physical left edge.
             gravity = Gravity.TOP or Gravity.LEFT
-            val saved = PanelState.lastPosition(context)
-            val right = rightLimit(view)
-            val offset = (saved?.first ?: 0).coerceIn(0, right)
-            val edgeOffset = if (offset <= snapDistancePx) 0 else offset
             x = if (isLeftDock) edgeOffset else right - edgeOffset
             y = (saved?.second ?: bottomLimit(view) / 2).coerceIn(0, bottomLimit(view))
         }
 
         val fromX = view.slideDistancePx
-        view.translationX = if (isLeftDock) -fromX else fromX
-        view.alpha = 0f
+        // Entrance: FREE bubbles fade+scale in place; docked ones slide in
+        // from their edge (v3 reference choreography).
+        if (isFree) {
+            view.alpha = 0f
+            view.scaleX = 0.7f
+            view.scaleY = 0.7f
+        } else {
+            view.translationX = if (isLeftDock) -fromX else fromX
+            view.alpha = 0f
+        }
 
         wm.addView(view, params)
         panel = view
 
-        view.animate()
-            .translationX(0f)
-            .alpha(1f)
-            .setDuration(460)
-            .setInterpolator(enterInterp)
-            .start()
+        if (isFree) {
+            view.animate()
+                .alpha(1f).scaleX(1f).scaleY(1f)
+                .setDuration(300)
+                .setInterpolator(enterInterp)
+                .start()
+        } else {
+            view.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(460)
+                .setInterpolator(enterInterp)
+                .start()
+        }
 
         attachTouch(view)
         scheduleAutoDismiss(prefs.bubbleTimeoutMs)
@@ -148,6 +192,9 @@ internal class BubbleOverlay(
                             movedFar = true
                             // Drag start cancels the hold safely (spec s.6).
                             panel.cancelHold()
+                            // Live shape switch while dragging: leaving the edge
+                            // turns the half-pill into a full circle.
+                            updateShapeFor(params = v.layoutParams as? WindowManager.LayoutParams, view = panel)
                         }
                         val params = v.layoutParams as? WindowManager.LayoutParams
                         if (params != null) {
@@ -196,6 +243,9 @@ internal class BubbleOverlay(
 
                 runCatching { wm.updateViewLayout(v, params) }
 
+                // Shape follows the physical position while gliding too.
+                updateShapeFor(params, v)
+
                 if (kotlin.math.abs(vx) > 0.4f || kotlin.math.abs(vy) > 0.4f) {
                     handler.postDelayed(this, 16)
                 } else {
@@ -206,18 +256,65 @@ internal class BubbleOverlay(
         }.also { handler.postDelayed(it, 16) }
     }
 
+    /**
+     * Shape-from-position (handoff §3): flush to an edge => half-pill docked
+     * to that side; anywhere else => full circle. Keeps the visible bubble
+     * center stable across switches.
+     */
+    private fun updateShapeFor(params: WindowManager.LayoutParams?, view: HoldPanelView) {
+        params ?: return
+        val right = rightLimit(view)
+        val nearLeft = params.x <= snapDistancePx
+        val nearRight = (right - params.x) <= snapDistancePx
+        val free = !nearLeft && !nearRight
+
+        val dockLeftTarget = if (free) isLeftDock else (nearLeft || (!nearRight && isLeftDock))
+        val freeChanged = free != view.isFree
+        val dockChanged = !free && dockLeftTarget != view.dockLeft
+
+        if (!freeChanged && !dockChanged) return
+
+        // Center-stability compensation FIRST (handoff §3): shift is the
+        // LOCAL center delta (new − old); moving params.x by −shift keeps the
+        // on-screen silhouette center fixed while the window padding flips.
+        val shift = view.silhouetteCenterDelta(
+            to = if (free) PanelShape.FREE
+            else if (dockLeftTarget) PanelShape.DOCK_LEFT
+            else PanelShape.DOCK_RIGHT,
+        )
+        view.setShapeForPosition(free = free, dockLeft = dockLeftTarget)
+        // The window resizes between FREE and docked; re-measure and keep
+        // params.x pointing at the same on-screen silhouette center.
+        view.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        params.x = (params.x - shift.toInt()).coerceIn(0, rightLimit(view))
+
+        isFree = free
+        if (!free) isLeftDock = dockLeftTarget
+        runCatching { wm.updateViewLayout(view, params) }
+    }
+
+    /** Whether the current silhouette is the flat-edge-left variant. */
+    private val HoldPanelView.dockLeft: Boolean
+        get() = shape == PanelShape.DOCK_LEFT
+
     private fun snapToEdge(params: WindowManager.LayoutParams, view: HoldPanelView) {
         val right = rightLimit(view)
         val dockLeft = params.x <= right - params.x
         val nearestEdge = if (dockLeft) 0 else right
         val nearEdge = kotlin.math.abs(params.x - nearestEdge) <= snapDistancePx
-        if (dockLeft != isLeftDock) {
-            // Preserve the visible button position when the shadow padding switches sides.
-            val buttonX = params.x + view.buttonLeftInsetPx
+        if (dockLeft != view.dockLeft) {
+            // Center-stability: same analytic-delta fix as updateShapeFor
+            // (params.x moves by −shift, shift = new local center − old).
+            val shift = view.silhouetteCenterDelta(
+                to = if (dockLeft) PanelShape.DOCK_LEFT else PanelShape.DOCK_RIGHT,
+            )
             isLeftDock = dockLeft
-            view.dockLeft = dockLeft
-            params.x = (buttonX - view.buttonLeftInsetPx).toInt().coerceIn(0, right)
+            view.setShapeForPosition(free = false, dockLeft = dockLeft)
+            view.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+            params.x = (params.x - shift.toInt()).coerceIn(0, rightLimit(view))
             runCatching { wm.updateViewLayout(view, params) }
+        } else {
+            isLeftDock = dockLeft
         }
 
         if (!nearEdge || nearestEdge == params.x) {
@@ -246,8 +343,19 @@ internal class BubbleOverlay(
     }
 
     private fun persistPanelState(params: WindowManager.LayoutParams, view: View) {
-        val offset = if (isLeftDock) params.x else rightLimit(view) - params.x
-        PanelState.savePosition(context, isLeftDock, offset, params.y)
+        val right = rightLimit(view)
+        // Free = positive edge offset; docked = 0 (PanelState stores the
+        // pixel offset from the chosen edge — 0 means flush).
+        val offsetFromEdge: Int
+        val effectiveLeft: Boolean
+        if (view is HoldPanelView && view.isFree) {
+            effectiveLeft = params.x < (right / 2)
+            offsetFromEdge = if (effectiveLeft) params.x else right - params.x
+        } else {
+            effectiveLeft = isLeftDock
+            offsetFromEdge = if (isLeftDock) params.x else right - params.x
+        }
+        PanelState.savePosition(context, effectiveLeft, offsetFromEdge, params.y)
     }
 
     private fun stopPhysics() {
@@ -279,19 +387,36 @@ internal class BubbleOverlay(
         cancelAutoDismiss()
         vibrate(60)
 
-        handler.postDelayed({
-            exitSlide(view)
-            when (val result = DeletionCoordinator.request(context, sessionId)) {
-                is DeletionCoordinator.Attempt.DoneVerified -> {
-                    vibrate(120)
-                    ResultNotifier.notifyDeleteDone(context, sessionId)
+        handler.postDelayed(
+            {
+                // Handoff §4: FREE circle fades out in place; docked panels
+                // keep the v3 edge slide.
+                if (view.isFree) exitFade(view) else exitSlide(view)
+                when (val result = DeletionCoordinator.request(context, sessionId)) {
+                    is DeletionCoordinator.Attempt.DoneVerified -> {
+                        vibrate(120)
+                        ResultNotifier.notifyDeleteDone(context, sessionId)
+                    }
+                    is DeletionCoordinator.Attempt.DialogRequired ->
+                        ResultNotifier.launchDeleteDialog(context, sessionId, result.intentSender)
+                    is DeletionCoordinator.Attempt.Failed ->
+                        ResultNotifier.notifyDeleteFailed(context, sessionId)
                 }
-                is DeletionCoordinator.Attempt.DialogRequired ->
-                    ResultNotifier.launchDeleteDialog(context, sessionId, result.intentSender)
-                is DeletionCoordinator.Attempt.Failed ->
-                    ResultNotifier.notifyDeleteFailed(context, sessionId)
-            }
-        }, 95)
+            },
+            95,
+        )
+    }
+
+    /** Gentle in-place fade for the FREE circle (handoff §4). */
+    private fun exitFade(view: HoldPanelView) {
+        view.animate()
+            .alpha(0f)
+            .scaleX(0.85f)
+            .scaleY(0.85f)
+            .setDuration(260)
+            .setInterpolator(exitInterp)
+            .withEndAction { close() }
+            .start()
     }
 
     private fun exitSlide(view: HoldPanelView) {
@@ -303,6 +428,10 @@ internal class BubbleOverlay(
             .setInterpolator(exitInterp)
             .withEndAction { close() }
             .start()
+    }
+
+    private fun exitFor(view: HoldPanelView) {
+        if (view.isFree) exitFade(view) else exitSlide(view)
     }
 
     private fun close() {
@@ -334,7 +463,7 @@ internal class BubbleOverlay(
                 closing = true
                 stopPhysics()
                 SessionRepository.advance(sessionId, SessionStage.KEPT)
-                exitSlide(view)
+                exitFor(view)
             }
         }.start()
     }

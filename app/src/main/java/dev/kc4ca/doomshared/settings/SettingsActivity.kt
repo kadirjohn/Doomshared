@@ -30,6 +30,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -92,6 +95,12 @@ fun SettingsScreen() {
     var holdMs by remember { mutableStateOf(prefs.holdThresholdMs.toFloat()) }
     var bubbleTimeout by remember { mutableStateOf(prefs.bubbleTimeoutMs.toFloat()) }
     var copyKeep by remember { mutableStateOf(prefs.copyKeepMs.toFloat()) }
+    var panelScale by remember { mutableStateOf(prefs.panelScalePercent) }
+    var iconScale by remember { mutableStateOf(prefs.iconScalePercent) }
+
+    // SystemUI restart button state (handoff §2)
+    var restartBusy by remember { mutableStateOf(false) }
+    var restartResult by remember { mutableStateOf<String?>(null) }
 
     var overlayGranted by remember { mutableStateOf(BubbleController.canDrawOverlays(ctx)) }
     var notifGranted by remember {
@@ -120,6 +129,28 @@ fun SettingsScreen() {
                 style = MT.typography.bodyMedium,
                 color = Color.Gray,
             )
+
+            // SystemUI restart control — accessible spot right under the
+            // title (handoff §2). Runs via the device's su provider.
+            Button(
+                onClick = { restartSystemUi(ctx) { busy, msg -> restartBusy = busy; restartResult = msg } },
+                enabled = !restartBusy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (restartBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(stringResource(R.string.settings_restart_systemui))
+            }
+            restartResult?.let {
+                Text(
+                    it,
+                    style = MT.typography.bodySmall,
+                    color = Color.Gray,
+                    modifier = Modifier.padding(top = 0.dp),
+                )
+            }
 
             // Contract text — required disclosure
             Card(
@@ -178,6 +209,23 @@ fun SettingsScreen() {
                 ) { v ->
                     copyKeep = v
                     prefs.copyKeepMs = v.toLong()
+                }
+            }
+
+            Section(stringResource(R.string.settings_size_section)) {
+                PercentSliderRow(
+                    title = stringResource(R.string.settings_panel_size),
+                    valuePercent = panelScale,
+                ) { v ->
+                    panelScale = v
+                    prefs.panelScalePercent = v
+                }
+                PercentSliderRow(
+                    title = stringResource(R.string.settings_icon_size),
+                    valuePercent = iconScale,
+                ) { v ->
+                    iconScale = v
+                    prefs.iconScalePercent = v
                 }
             }
 
@@ -318,6 +366,64 @@ private fun formatMs(ms: Float): String = when {
     ms >= 60_000f -> String.format("%.1f dk", ms / 60_000f)
     ms >= 1_000f -> String.format("%.1f sn", ms / 1_000f)
     else -> "${ms.toInt()} ms"
+}
+
+/** Percent slider, 60–160% of the automatic default (handoff §1). */
+@Composable
+fun PercentSliderRow(
+    title: String,
+    valuePercent: Int,
+    onChange: (Int) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MT.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text("%$valuePercent", style = MT.typography.bodySmall, color = Color.Gray)
+        }
+        val range = dev.kc4ca.doomshared.bubble.HoldPanelView.MIN_SCALE_PERCENT.toFloat()..
+            dev.kc4ca.doomshared.bubble.HoldPanelView.MAX_SCALE_PERCENT.toFloat()
+        Slider(
+            value = valuePercent.toFloat(),
+            onValueChange = { onChange(it.toInt()) },
+            valueRange = range,
+            steps = (range.endInclusive - range.start).toInt() / 5 - 1,
+        )
+    }
+}
+
+/**
+ * SystemUI restart via the device su provider (handoff §2) — mirrors
+ * `su 0 killall com.android.systemui` from the install script. Runs on a
+ * background thread so the UI can show busy state; the result surfaces
+ * as a readable message.
+ */
+private fun restartSystemUi(
+    ctx: android.content.Context,
+    onResult: (busy: Boolean, message: String?) -> Unit,
+) {
+    onResult(true, null)
+    Thread {
+        val result = runCatching {
+            val p = ProcessBuilder("su", "0", "killall", "com.android.systemui")
+                .redirectErrorStream(true)
+                .start()
+            val out = p.inputStream.bufferedReader().readText().trim()
+            p.waitFor()
+            when {
+                p.exitValue() == 0 -> ctx.getString(dev.kc4ca.doomshared.R.string.settings_restart_ok)
+                else -> ctx.getString(
+                    dev.kc4ca.doomshared.R.string.settings_restart_failed, out.ifEmpty { "exit=${p.exitValue()}" },
+                )
+            }
+        }.getOrElse { t ->
+            ctx.getString(
+                dev.kc4ca.doomshared.R.string.settings_restart_failed, t.message ?: t.javaClass.simpleName,
+            )
+        }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            onResult(false, result)
+        }
+    }.start()
 }
 
 @Composable
