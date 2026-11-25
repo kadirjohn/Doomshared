@@ -40,16 +40,19 @@ object DebugLog {
     /** Begin/refresh the capture window for a share session. */
     fun beginSession(context: Context, sessionId: String, windowMs: Long = DEFAULT_WINDOW_MS) {
         val dir = File(context.filesDir, DIR).apply { mkdirs() }
-        pruneOld(dir)
 
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val file = File(dir, "share-$stamp-$sessionId.log")
         file.writeText("Doomshared debug log — session $sessionId — ${Date()}\n\n")
         activeFileRef = file
+        pruneOld(dir, keep = file)
 
         // Tail our own process logcat into the file ON A WORKER; this
         // captures module-side forwarded events, deletion, and any crash
-        // that follows during the window.
+        // that follows during the window. The marker is replayed as
+        // `logcat -T` at window end so the second dump contains ONLY what
+        // happened during the window (no duplicated first dump).
+        firstDumpMarker = logcatTimeMarker()
         Thread {
             tailLogcat(file)
         }.apply { isDaemon = true }.start()
@@ -61,10 +64,22 @@ object DebugLog {
         Log.i(TAG, "debug session started: ${file.name}")
     }
 
-    private fun tailLogcat(file: File, appendMarker: Boolean = false) {
+    /** Timestamp marker in logcat's own -T format (MM-dd HH:mm:ss.SSS). */
+    private fun logcatTimeMarker(): String =
+        SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+
+    @Volatile private var firstDumpMarker: String? = null
+
+    private fun tailLogcat(
+        file: File,
+        appendMarker: Boolean = false,
+        sinceMarker: String? = null,
+    ) {
         if (appendMarker) file.appendText("\n--- window end dump ---\n")
         runCatching {
-            val p = ProcessBuilder("logcat", "-d", "-t", "$LOGCAT_LINES")
+            val cmd = mutableListOf("logcat", "-d", "-t", "$LOGCAT_LINES")
+            if (sinceMarker != null) cmd += listOf("-T", sinceMarker)
+            val p = ProcessBuilder(cmd)
                 .redirectErrorStream(false)
                 .start()
             val filtered = p.inputStream.bufferedReader().readLines()
@@ -92,11 +107,15 @@ object DebugLog {
         windowRunnable?.let { handler.removeCallbacks(it) }
         val r = Runnable {
             // Second dump at window end: catches everything that happened
-            // DURING the share (deletion result, chooser, any crash after).
+            // DURING the share (deletion result, chooser, any crash after),
+            // replayed from the marker so nothing from the first dump is
+            // duplicated.
+            val marker = firstDumpMarker
             activeFileRef?.let { f ->
-                Thread { tailLogcat(f, appendMarker = true) }
+                Thread { tailLogcat(f, appendMarker = true, sinceMarker = marker) }
                     .apply { isDaemon = true }.start()
             }
+            firstDumpMarker = null
             Log.i(TAG, "debug window ended")
             windowRunnable = null
         }
@@ -150,9 +169,12 @@ object DebugLog {
 
     /**
      * Zip the selected logs into cache and return the zip file (settings
-     * page shares it through the system sheet). Returns null on failure.
+     * page shares it through the system sheet). Any stale bundles from
+     * earlier share attempts are swept first so the cache root never
+     * accumulates zips. Returns null on failure.
      */
     fun zipSelected(context: Context, files: List<File>): File? = runCatching {
+        sweepZips(context.cacheDir)
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val zip = File(context.cacheDir, "doomshared-logs-$stamp.zip")
         java.util.zip.ZipOutputStream(zip.outputStream().buffered()).use { zos ->
@@ -165,13 +187,23 @@ object DebugLog {
         zip
     }.getOrNull()
 
-    private fun pruneOld(dir: File) {
+    /** One live zip at a time; older bundles are junk after their share. */
+    internal fun sweepZips(cacheDir: File) {
+        cacheDir.listFiles { f -> f.isFile && f.name.startsWith("doomshared-logs-") && f.name.endsWith(".zip") }
+            ?.sortedBy { it.lastModified() }
+            ?.dropLast(1)
+            ?.forEach { it.delete() }
+    }
+
+    internal fun pruneOld(dir: File, keep: File) {
+        // Enforce the cap AFTER the new file exists, counting it, so the
+        // directory actually holds at most MAX_FILES (previously the count
+        // happened before the new file landed — a permanent +1).
         val files = dir.listFiles()?.filter { it.isFile } ?: return
-        if (files.size > MAX_FILES) {
-            files.sortedBy { it.lastModified() }
-                .take(files.size - MAX_FILES)
-                .forEach { it.delete() }
-        }
+        val toDrop = files.filter { it != keep }
+            .sortedBy { it.lastModified() }
+            .take((files.size - MAX_FILES).coerceAtLeast(0))
+        toDrop.forEach { it.delete() }
     }
 }
 
