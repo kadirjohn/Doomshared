@@ -991,56 +991,49 @@ private fun readPermissions(ctx: android.content.Context): List<PermInfo> {
 // ------------------------------------------------------------ restart (A2)
 
 /**
- * Owner-requested capture-time debug log browser: each screenshot share
- * tails the app's logcat into a file for ~30s (crash stacks included);
- * this section lists them and exports to Downloads on tap. Shown when
- * logs exist.
+ * Settings row that OPENS the dedicated log-manager page (owner request:
+ * not a popup — a full activity) — shows the newest entry inline.
  */
 @Composable
 fun SettingsDebugLogs(version: Int) {
     val context = LocalContext.current
     val logs = remember(version) {
-        runCatching {
-            dev.kc4ca.doomshared.debug.DebugLog.savedLogs(context)
-        }.getOrDefault(emptyList())
+        runCatching { dev.kc4ca.doomshared.debug.DebugLog.savedLogs(context) }
+            .getOrDefault(emptyList())
     }
     if (logs.isEmpty()) return
 
     Section(stringResource(R.string.settings_debug_section)) {
-        val shown = logs.take(6)
-        shown.forEachIndexed { i, f ->
-            Item(
-                icon = Icons.Rounded.BugReport,
-                isGroupFirst = i == 0,
-                isGroupLast = i == shown.lastIndex,
-                onClick = {
-                    // One-tap export to Downloads/Doomshared.
-                    runCatching {
-                        dev.kc4ca.doomshared.debug.DebugLog.export(context, f)
-                    }
-                },
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        f.name.removePrefix("share-").removeSuffix(".log"),
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                    )
-                    Text(
-                        "${(f.length() / 1024).coerceAtLeast(1)} KB",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Icon(
-                    Icons.Rounded.Share,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        Item(
+            icon = Icons.Rounded.BugReport,
+            isGroupFirst = true,
+            isGroupLast = true,
+            onClick = {
+                context.startActivity(
+                    android.content.Intent(context, DebugLogsActivity::class.java),
+                )
+            },
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.settings_debug_section),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    stringResource(
+                        R.string.settings_debug_entry_count,
+                        logs.size,
+                        logs.first().name.removePrefix("share-").removeSuffix(".log"),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
                 )
             }
         }
     }
 }
+
 
 /**
  * SystemUI restart via the device su provider — result surfaces as a

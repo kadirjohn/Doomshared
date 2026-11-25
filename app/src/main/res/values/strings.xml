@@ -86,4 +86,11 @@
 
     <!-- Debug logs (owner request) -->
     <string name="settings_debug_section">Kayıtlar</string>
+    <string name="settings_debug_entry_count">%1$d kayıt · son: %2$s</string>
+    <string name="debug_page_title">Hata ayıklama kayıtları</string>
+    <string name="debug_zip_share">Zip paylaş</string>
+    <string name="debug_zipping">Arşivleniyor…</string>
+    <string name="debug_zip_ready">Zip hazır — paylaşım sayfası açıldı</string>
+    <string name="debug_share_failed">Paylaşım başlatılamadı</string>
+    <string name="debug_empty">Henüz kayıt yok. Ekran görüntüsü paylaştığında uygulama ~30 saniyelik log kaydeder; force close kayıtları da buraya düşer.</string>
 </resources>

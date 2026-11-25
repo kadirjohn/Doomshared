@@ -114,35 +114,56 @@ object DebugLog {
     }
 
     /**
-     * One-tap export: hand the log to the system share sheet via our
-     * FileProvider — the owner can save to Downloads or send it straight
-     * to a chat. (Writing public Downloads directly is restricted for
-     * apps targeting 29+; the share intent is the clean path.)
+     * One-tap export: hand the file to the system share sheet via our
+     * FileProvider — save to Downloads or send it straight to a chat.
+     * (Writing public Downloads directly is restricted for apps targeting
+     * 29+; the share intent is the clean path.)
      */
-    fun export(context: Context, file: File): Boolean = runCatching {
-        val uri = androidx.core.content.FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.shareprovider",
-            file,
-        )
-        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(android.content.Intent.EXTRA_STREAM, uri)
-            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(
-            android.content.Intent.createChooser(send, file.name).apply {
-                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
-        )
-        Log.i(TAG, "shared ${file.name}")
-        true
-    }.getOrDefault(false)
+    fun shareFile(context: Context, file: File, mime: String = "text/plain"): Boolean =
+        runCatching {
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.shareprovider",
+                file,
+            )
+            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(
+                android.content.Intent.createChooser(send, file.name).apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+            )
+            Log.i(TAG, "shared ${file.name}")
+            true
+        }.getOrDefault(false)
+
+    /** Legacy single-file export (kept for the settings summary row). */
+    fun export(context: Context, file: File): Boolean = shareFile(context, file)
 
     /** Delete one saved log (or all when [file] is null). */
     fun delete(context: Context, file: File?) {
         if (file != null) file.delete() else File(context.filesDir, DIR).deleteRecursively()
     }
+
+    /**
+     * Zip the selected logs into cache and return the zip file (settings
+     * page shares it through the system sheet). Returns null on failure.
+     */
+    fun zipSelected(context: Context, files: List<File>): File? = runCatching {
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val zip = File(context.cacheDir, "doomshared-logs-$stamp.zip")
+        java.util.zip.ZipOutputStream(zip.outputStream().buffered()).use { zos ->
+            files.forEach { f ->
+                zos.putNextEntry(java.util.zip.ZipEntry(f.name))
+                f.inputStream().use { it.copyTo(zos) }
+                zos.closeEntry()
+            }
+        }
+        zip
+    }.getOrNull()
 
     private fun pruneOld(dir: File) {
         val files = dir.listFiles()?.filter { it.isFile } ?: return
