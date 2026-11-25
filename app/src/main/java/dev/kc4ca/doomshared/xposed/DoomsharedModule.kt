@@ -41,16 +41,26 @@ class DoomsharedModule : XposedModule() {
         )
     }
 
-    /** Live app settings, mirrored through the libxposed remote-prefs bridge. */
-    private fun remotePrefs() = runCatching {
-        getRemotePreferences(dev.kc4ca.doomshared.settings.Prefs.FILE_NAME)
-    }.getOrNull()
+    /**
+     * Live app settings, mirrored through the libxposed remote-prefs bridge.
+     * Failure is LOUD now — a silent null swallowed the heartbeat and made
+     * hook installation unverifiable from the app side.
+     */
+    private fun remotePrefs(): android.content.SharedPreferences? = try {
+        getRemotePreferences(dev.kc4ca.doomshared.settings.Prefs.FILE_NAME).also {
+            log(LOG_INFO, LOG_TAG, "remote prefs bridge ready: ${dev.kc4ca.doomshared.settings.Prefs.FILE_NAME}")
+        }
+    } catch (t: Throwable) {
+        log(LOG_ERROR, LOG_TAG, "getRemotePreferences failed: ${t.message}")
+        null
+    }
 
     override fun onPackageLoaded(param: PackageLoadedParam) {
         super.onPackageLoaded(param)
         when (param.getPackageName()) {
             "com.android.systemui" -> if (param.isFirstPackage) hookSystemUiShare()
-            "com.android.intentresolver" -> if (param.isFirstPackage) hookResolverTargetLaunch()
+            "com.android.intentresolver" ->
+                if (param.isFirstPackage) hookResolverTargetLaunch(param.getDefaultClassLoader())
         }
     }
 
@@ -93,33 +103,50 @@ class DoomsharedModule : XposedModule() {
     }
 
     /**
-     * IntentResolver: positive-target signal. The resolver launches the
-     * chosen target through its own activity-start path; we observe that
-     * launch and notify the app. AOSP 15-17: ChooserActivity →
-     * safelyStartActivityInternal → resolver startActivity — all inside the
-     * com.android.intentresolver process.
+     * IntentResolver: the positive-target signal.
+     *
+     * Verified against the on-device HyperOS Android 17 IntentResolver
+     * (decompiled): the user's chosen target launches through
+     * `com.android.intentresolver.ChooserActivity.safelyStartActivityInternal(
+     * TargetInfo, UserHandle, Bundle)` — NOT through ContextImpl.startActivity.
+     * That is why hooking ContextImpl here never fired: the resolver hands the
+     * launch to `TargetInfo.startAsCaller` inside this method.
+     *
+     * We watch safelyStartActivityInternal AFTER proceed: proceed threw or
+     * returned only when the target actually launched.
      */
-    private fun hookResolverTargetLaunch() {
+    private fun hookResolverTargetLaunch(cl: ClassLoader) {
         try {
             var count = 0
-            for (clsName in listOf("android.app.ContextImpl")) {
-                val cls = runCatching { Class.forName(clsName) }.getOrNull() ?: continue
+            val cls = runCatching {
+                cl.loadClass("com.android.intentresolver.ChooserActivity")
+            }.getOrNull()
+                ?: runCatching {
+                    cl.loadClass("com.android.intentresolver.ResolverActivity")
+                }.getOrNull()
+
+            if (cls != null) {
                 for (m in cls.declaredMethods) {
-                    if (m.name != "startActivity" && m.name != "startActivityAsUser") continue
-                    val types = m.parameterTypes
-                    if (types.isEmpty() || types[0] != Intent::class.java) continue
+                    if (m.name != "safelyStartActivityInternal" &&
+                        m.name != "safelyStartActivityAsUser"
+                    ) continue
+                    // TargetInfo, UserHandle, Bundle — no Intent in the signature.
                     runCatching { hook(m).intercept(ResolverLaunchObserverHooker) }
                         .onSuccess { count++ }
-                        .onFailure { log(LOG_WARN, LOG_TAG, "hook $clsName.${m.name} failed: ${it.message}") }
+                        .onFailure {
+                            log(LOG_WARN, LOG_TAG, "hook ${cls.name}.${m.name} failed: ${it.message}")
+                        }
                 }
             }
+
             log(
                 if (count > 0) LOG_INFO else LOG_ERROR,
                 LOG_TAG,
-                "IntentResolver startActivity hooks landed: $count",
+                "IntentResolver safelyStartActivity hooks landed: $count" +
+                    (if (cls == null) " (ChooserActivity NOT FOUND)" else ""),
             )
             remotePrefs()?.edit()
-                ?.putBoolean(dev.kc4ca.doomshared.settings.Prefs.KEY_HOOK_ACTIVE, true)
+                ?.putBoolean(dev.kc4ca.doomshared.settings.Prefs.KEY_HOOK_ACTIVE, count > 0)
                 ?.putLong(
                     dev.kc4ca.doomshared.settings.Prefs.KEY_HOOK_HEARTBEAT,
                     System.currentTimeMillis(),
@@ -155,7 +182,10 @@ class DoomsharedModule : XposedModule() {
 
     /**
      * IntentResolver-side observer: AFTER proceed — only report when the
-     * target launch actually succeeded (proceed returned without throwing).
+     * target launch actually succeeded. The hooked method is
+     * ChooserActivity.safelyStartActivityInternal(TargetInfo, UserHandle,
+     * Bundle): arg 0 is the TargetInfo whose getTargetIntent() is the
+     * ACTION_SEND the user's chosen target will receive.
      */
     object ResolverLaunchObserverHooker : Hooker {
         override fun intercept(chain: Chain): Any? {
@@ -165,9 +195,15 @@ class DoomsharedModule : XposedModule() {
         }
 
         private fun observe(chain: Chain) {
-            val intent = chain.getArg(0) as? Intent ?: return
+            val targetInfo = chain.getArg(0) ?: return
             val ctx = chain.getThisObject() as? Context ?: return
-            // The target intent the resolver launches is the unwrapped SEND.
+
+            val getTargetIntent = runCatching {
+                targetInfo.javaClass.getMethod("getTargetIntent")
+            }.getOrNull() ?: return
+            val intent = runCatching { getTargetIntent.invoke(targetInfo) as? Intent }
+                .getOrNull() ?: return
+
             if (intent.action != Intent.ACTION_SEND) return
             val stream: Uri? =
                 if (Build.VERSION.SDK_INT >= 33) {
