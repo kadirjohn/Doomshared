@@ -163,7 +163,9 @@ class HoldPanelView(
     }
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 1.75f
+        // Density-scaled (handoff quality pass): the v3 reference metrics are
+        // dp values — raw px strokes render hairline-thin on high-DPI phones.
+        strokeWidth = dp(1.75f)
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -415,10 +417,11 @@ class HoldPanelView(
     }
 
     private fun drawIcon(canvas: Canvas, t: Float) {
-        // Icon box may not exceed the silhouette's smaller dimension.
-        val maxIconDp = min(button.width(), button.height()) / density
-        val iconDp = min(dp(33f) * panelScale * iconScale, maxIconDp * 0.8f) / density
-        val scale = (iconDp * density) / 24f * (1f - 0.07f * t)
+        // Icon box may not exceed 80% of the silhouette's smaller dimension
+        // (dimension mix-up fixed: everything in px).
+        val maxIconPx = min(button.width(), button.height()) * 0.8f
+        val iconPx = (dp(33f) * panelScale * iconScale).coerceAtMost(maxIconPx)
+        val scale = iconPx / 24f * (1f - 0.07f * t)
         // Docked pills nudge the icon slightly away from the flat edge (v3);
         // the nudge slides to 0 as the shape centers into the circle —
         // continuous, so the icon never pops.
@@ -426,7 +429,7 @@ class HoldPanelView(
         val centerX = button.centerX() + nudge
         iconPaint.color = ColorUtils.blendARGB(0xFFEEF0F5.toInt(), 0xFFFFF0F0.toInt(), t)
         iconPaint.setShadowLayer(
-            1.45f + 2.9f * t, 0f, 0.73f * (1f - t),
+            dp(1.45f) + dp(2.9f) * t, 0f, dp(0.73f) * (1f - t),
             ColorUtils.blendARGB(0x33000000, 0xFFFFA8A8.toInt(), t),
         )
         val save = canvas.save()
