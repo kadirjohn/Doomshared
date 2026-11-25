@@ -8,24 +8,30 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Bridge from module code (running inside the hooked SystemUI process) to the
- * app's ShareFlowActivity.
+ * Bridge from module code (hooked processes) to the app.
  *
- * Delivery: explicit intent to a non-exported activity. The hooked process is
- * SystemUI (system uid) which holds the privilege to start non-exported
- * components of other packages.
+ * Two events, both explicit-intent deliveries to non-exported app components
+ * (the hooked processes are system-privileged and may start them):
  *
- * Dedup: SystemUI can hit Context.startActivity multiple times per share flow.
- * The same MediaStore URI observed again within [DEDUP_WINDOW_MS] is ignored so
- * one share = one session.
+ *  - SHARE_STARTED (from SystemUI): app registers the session and prepares
+ *    the temp copy while the user is still looking at the SYSTEM chooser.
+ *  - TARGET_OPENED (from IntentResolver): the user's chosen target actually
+ *    launched — the positive-target signal. App shows the bubble / auto-deletes.
+ *
+ * Session linkage: TARGET_OPENED carries the source URI; the app matches it
+ * against the most recent open session with the same URI (dedup window
+ * guards double delivery).
  */
 internal object ShareEventForwarder {
 
     private const val TAG = "Doomshared.Fwd"
-    private const val ACTION = "dev.kc4ca.doomshared.SHARE_STARTED"
     private const val APP_PKG = "dev.kc4ca.doomshared"
-    private const val TARGET_CLASS = "$APP_PKG.share.ShareFlowActivity"
-    private const val DEDUP_WINDOW_MS = 5_000L
+
+    const val ACTION_SHARE_STARTED = "dev.kc4ca.doomshared.SHARE_STARTED"
+    const val ACTION_TARGET_OPENED = "dev.kc4ca.doomshared.TARGET_OPENED"
+
+    private const val TARGET_ACTIVITY = "$APP_PKG.share.ShareFlowActivity"
+    private const val TARGET_RECEIVER = "$APP_PKG.share.TargetOpenedReceiver"
 
     private const val EXTRA_SESSION_ID = "session_id"
     private const val EXTRA_SOURCE_URI = "source_uri"
@@ -33,26 +39,14 @@ internal object ShareEventForwarder {
     private const val EXTRA_KIND = "capture_kind"
     private const val EXTRA_USER_HASH = "user_hash"
 
-    private class Seen(val at: Long)
-
-    private val recent = ConcurrentHashMap<String, Seen>()
-
-    fun forward(ctx: Context, uri: String, mime: String, kind: String) {
+    /** SystemUI → app: session start. */
+    fun forwardShareStarted(ctx: Context, uri: String, mime: String, kind: String) {
         val now = SystemClock.elapsedRealtime()
-
-        val existing = recent[uri]
-        if (existing != null && now - existing.at < DEDUP_WINDOW_MS) {
-            info { "duplicate share event for $uri; ignored" }
-            return
-        }
-        recent[uri] = Seen(now)
-        if (recent.size > 16) {
-            recent.entries.removeIf { now - it.value.at > DEDUP_WINDOW_MS }
-        }
+        dedup(uri)?.let { /* recent duplicate; skip */ return }
 
         val sessionId = UUID.randomUUID().toString()
-        val intent = Intent(ACTION).apply {
-            setClassName(APP_PKG, TARGET_CLASS)
+        val intent = Intent(ACTION_SHARE_STARTED).apply {
+            setClassName(APP_PKG, TARGET_ACTIVITY)
             putExtra(EXTRA_SESSION_ID, sessionId)
             putExtra(EXTRA_SOURCE_URI, uri)
             putExtra(EXTRA_MIME, mime)
@@ -61,14 +55,46 @@ internal object ShareEventForwarder {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         }
         runCatching { ctx.startActivity(intent) }
-            .onFailure { error { "forward to app failed: ${it.message}" } }
+            .onFailure { err(TAG) { "share-started forward failed: ${it.message}" } }
+    }
+
+    /** IntentResolver → app: target actually launched. */
+    fun forwardTargetOpened(ctx: Context, uri: String) {
+        val intent = Intent(ACTION_TARGET_OPENED).apply {
+            setClassName(APP_PKG, TARGET_RECEIVER)
+            putExtra(EXTRA_SOURCE_URI, uri)
+            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        }
+        runCatching { ctx.sendBroadcast(intent) }
+            .onFailure { err(TAG) { "target-opened forward failed: ${it.message}" } }
+    }
+
+    // --------------------------------------------------------------- dedup
+
+    private class Seen(val at: Long)
+    private val recent = ConcurrentHashMap<String, Seen>()
+    private const val DEDUP_WINDOW_MS = 5_000L
+
+    /** Returns non-null when this uri was seen within the dedup window. */
+    private fun dedup(uri: String): Any? {
+        val now = SystemClock.elapsedRealtime()
+        val existing = recent[uri]
+        return if (existing != null && now - existing.at < DEDUP_WINDOW_MS) {
+            existing
+        } else {
+            recent[uri] = Seen(now)
+            if (recent.size > 16) {
+                recent.entries.removeIf { now - it.value.at > DEDUP_WINDOW_MS }
+            }
+            null
+        }
     }
 
     private inline fun info(msg: () -> String) {
         DoomsharedModule.instance?.log(4, TAG, msg())
     }
 
-    private inline fun error(msg: () -> String) {
-        DoomsharedModule.instance?.log(6, TAG, msg())
+    private inline fun err(tag: String, msg: () -> String) {
+        DoomsharedModule.instance?.log(6, tag, msg())
     }
 }

@@ -47,6 +47,16 @@ object SessionRepository {
 
     fun get(id: String): Entry? = sessions[id]
 
+    /**
+     * Most recent NON-TERMINAL session whose source uri matches — the
+     * URI-shaped join key between the module's SHARE_STARTED and the
+     * resolver's TARGET_OPENED events.
+     */
+    fun findByUri(uriString: String): Entry? =
+        sessions.values
+            .filter { !isTerminal(it.stage) && it.session.source.uri.toString() == uriString }
+            .maxByOrNull { it.session.startedAt }
+
     /** Advance stage with a one-way guard: terminal stages never change. */
     fun advance(id: String, to: SessionStage): Entry? {
         val current = sessions[id] ?: return null

@@ -50,9 +50,33 @@ import dev.kc4ca.doomshared.R
 import dev.kc4ca.doomshared.bubble.BubbleController
 
 class SettingsActivity : ComponentActivity() {
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestEssentialPermissionsIfNeeded()
         setContent { SettingsScreen() }
+    }
+
+    /**
+     * Capture-share copy + MediaStore row verification need READ_MEDIA_IMAGES
+     * + READ_MEDIA_VIDEO at runtime. Without them every session degrades to
+     * plain-share (source kept — safe, but the product does nothing).
+     */
+    private fun requestEssentialPermissionsIfNeeded() {
+        val wanted = buildList {
+            add(Manifest.permission.READ_MEDIA_IMAGES)
+            add(Manifest.permission.READ_MEDIA_VIDEO)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }.filter {
+            checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (wanted.isNotEmpty()) {
+            requestPermissions(wanted.toTypedArray(), REQ_MEDIA)
+        }
+    }
+
+    companion object {
+        private const val REQ_MEDIA = 100
     }
 }
 

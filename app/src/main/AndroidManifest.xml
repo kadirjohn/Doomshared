@@ -87,7 +87,7 @@
             android:exported="false" />
 
         <receiver
-            android:name=".share.ShareResultReceiverReceiver"
+            android:name=".share.TargetOpenedReceiver"
             android:exported="false" />
 
         <receiver
