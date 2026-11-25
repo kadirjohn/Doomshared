@@ -419,9 +419,11 @@ object SizePreviewOverlay {
     }
 
     /**
-     * 220ms ease-out-quad glide flush to the nearest edge — the old
-     * animateBack, now sharing the physics anim slot (a grab cancels it) and
-     * re-reading flush per tick so slider resizes mid-glide stay pinned.
+     * The REAL bubble's dock choreography (owner round 6 "still too slow"):
+     * distance-scaled duration — a full crossing runs 180ms/ease-out quad,
+     * short post-bounce hops land in ~70ms so the pill tacks into the edge
+     * instead of crawling. Same curve BubbleOverlay.animateDock uses, so
+     * the demo feels identical to the real overlay.
      */
     private fun animateDock(panel: HoldPanelView) {
         stopAnim()
@@ -434,7 +436,12 @@ object SizePreviewOverlay {
                 val w = dm.widthPixels.toFloat()
                 val flush = panel.pillWidthPx / 2f // adaptive to scale changes
                 val target = if (currentBasisLeft) flush else w - flush
-                val t = ((SystemClock.uptimeMillis() - startTime) / 220f).coerceIn(0f, 1f)
+                // Duration scales with travel — same formula as the real
+                // bubble (full crossing 180ms, short hops ≈70ms minimum).
+                val travel = kotlin.math.abs(target - from)
+                val duration =
+                    (travel / (panel.pillWidthPx * 2.2f)).coerceIn(0.38f, 1f) * 180f
+                val t = ((SystemClock.uptimeMillis() - startTime) / duration).coerceIn(0f, 1f)
                 val eased = 1f - (1f - t) * (1f - t) // ease-out quad
                 updatePlacement(panel, from + (target - from) * eased)
                 if (t < 1f) {
