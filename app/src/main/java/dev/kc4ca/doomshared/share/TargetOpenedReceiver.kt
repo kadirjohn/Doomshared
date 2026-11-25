@@ -43,13 +43,16 @@ class TargetOpenedReceiver : BroadcastReceiver() {
             prefs.bubbleManualMode -> BubbleController.show(context, sessionId)
 
             // Auto mode (Phase 5): delete without prompt per media kind when
-            // the user opted in; cap = handled by DeletionCoordinator's
-            // idempotent stage graph.
-            accepted.session.kind == CaptureKind.SCREENSHOT && prefs.autoScreenshots ->
-                autoDelete(context, sessionId)
+            // the user opted in AND the temp copy is ready (the receiver may
+            // still be streaming the ORIGINAL uri; deleting before the copy
+            // lands breaks the share — TEST-PLANI late-read row).
+            copyReady(context, accepted.session.id) &&
+                accepted.session.kind == CaptureKind.SCREENSHOT &&
+                prefs.autoScreenshots -> autoDelete(context, sessionId)
 
-            accepted.session.kind == CaptureKind.SCREEN_RECORDING && prefs.autoRecordings ->
-                autoDelete(context, sessionId)
+            copyReady(context, accepted.session.id) &&
+                accepted.session.kind == CaptureKind.SCREEN_RECORDING &&
+                prefs.autoRecordings -> autoDelete(context, sessionId)
 
             // Neither enabled → treat as kept (no bubble, no deletion).
             else -> SessionRepository.advance(sessionId, SessionStage.KEPT)
@@ -66,6 +69,14 @@ class TargetOpenedReceiver : BroadcastReceiver() {
 
     private fun senderPackage(): String? = senderPackageForTest ?: getSentFromPackage()
     private fun senderUid(): Int = if (senderUidForTest >= 0) senderUidForTest else getSentFromUid()
+
+    /**
+     * The auto-delete precondition: our temp copy exists on disk (the
+     * receiver may be about to stream the ORIGINAL uri; without a ready
+     * copy an auto delete breaks the share — TEST-PLANI late-read row).
+     */
+    private fun copyReady(context: Context, sessionId: String): Boolean =
+        dev.kc4ca.doomshared.copy.ShareCopyManager(context).copyExists(sessionId)
 
     private fun autoDelete(context: Context, sessionId: String) {
         when (val result = DeletionCoordinator.request(context, sessionId)) {

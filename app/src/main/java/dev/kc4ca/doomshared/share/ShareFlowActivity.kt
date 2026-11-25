@@ -8,6 +8,7 @@ import dev.kc4ca.doomshared.session.SessionRepository
 import dev.kc4ca.doomshared.session.SessionStage
 import dev.kc4ca.doomshared.session.ShareSession
 import dev.kc4ca.doomshared.settings.Prefs
+import java.util.concurrent.Executors
 
 /**
  * Invisible headless activity: the module starts it when the user hits Share
@@ -17,12 +18,17 @@ import dev.kc4ca.doomshared.settings.Prefs
  * Responsibilities:
  *  1. Validate the module event; register the session (idempotent by id).
  *  2. Prepare the temp share copy silently while the user picks a target in
- *     the system chooser.
+ *     the system chooser — on a background thread (the copy may be a multi-
+ *     GB recording with a SHA-256 pass; doing it on main risked an ANR in
+ *     the flow the SystemUI module just started).
  *  3. If copy fails: session → ABORTED_COPY. The system share continues
  *     untouched (the user shares the ORIGINAL uri through the system flow
  *     — same behavior they'd get without Doomshared), source preserved.
  *
- * The positive-target signal arrives later via [TargetOpenedReceiver].
+ * The positive-target signal arrives later via [TargetOpenedReceiver]. If it
+ * arrives BEFORE the copy finishes, the receiver finds PREPARING and keeps
+ * the session — manual mode still gets its bubble; the copy simply lands
+ * later (the auto path re-checks readiness at delete time).
  */
 class ShareFlowActivity : Activity() {
 
@@ -43,29 +49,43 @@ class ShareFlowActivity : Activity() {
         }
         SessionRepository.put(session, SessionStage.PREPARING)
 
-        prepareCopy(session)
+        prepareCopyAsync(session)
         finish()
     }
 
-    private fun prepareCopy(session: ShareSession) {
-        val copyManager = ShareCopyManager(this)
-        val copy = copyManager.prepare(session.id, session.source)
+    private fun prepareCopyAsync(session: ShareSession) {
+        COPY_EXECUTOR.execute {
+            val copyManager = ShareCopyManager(this)
+            val copy = copyManager.prepare(session.id, session.source)
 
-        if (copy == null) {
-            SessionRepository.advance(session.id, SessionStage.ABORTED_COPY)
-            Log.w(TAG, "copy failed for ${session.id}; system share continues with original")
-            // No fallback intent of our own: the SYSTEM chooser is already on
-            // screen (the module observed it launching). Doing nothing here is
-            // exactly the plain-share fallback.
-            return
+            // Only PREPARING may be advanced by the copy result: if the
+            // target already opened (TARGET_OPEN+) the session keeps its
+            // stage — a late/failed copy must never abort an open session
+            // (the delete path re-checks copy readiness itself).
+            when (SessionRepository.get(session.id)?.stage) {
+                SessionStage.PREPARING -> {
+                    if (copy != null) {
+                        SessionRepository.advance(session.id, SessionStage.AWAITING_TARGET)
+                        copyManager.scheduleCleanup(session.id, Prefs.get(this).copyKeepMs)
+                        Log.i(TAG, "copy ready for ${session.id} while system chooser is open")
+                    } else {
+                        SessionRepository.advance(session.id, SessionStage.ABORTED_COPY)
+                        Log.w(TAG, "copy failed for ${session.id}; system share continues with original")
+                    }
+                }
+                else -> Log.i(
+                    TAG, "copy result for ${session.id} after stage moved on; not advanced",
+                )
+            }
         }
-
-        SessionRepository.advance(session.id, SessionStage.AWAITING_TARGET)
-        copyManager.scheduleCleanup(session.id, Prefs.get(this).copyKeepMs)
-        Log.i(TAG, "copy ready for ${session.id} while system chooser is open")
     }
 
     companion object {
         private const val TAG = "Doomshared.Flow"
+
+        /** Copies run here, not on main — 4 GiB + digest must never ANR. */
+        private val COPY_EXECUTOR = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "doomshared-copy").apply { isDaemon = true }
+        }
     }
 }

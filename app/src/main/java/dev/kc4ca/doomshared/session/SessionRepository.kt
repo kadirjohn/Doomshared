@@ -47,10 +47,17 @@ object SessionRepository {
 
     fun get(id: String): Entry? = sessions[id]
 
-    /** Accept a single target signal for this chooser's prepared capture. */
+    /**
+     * Accept a single target signal for this chooser's prepared capture.
+     * PREPARING is also acceptable: since the copy moved to a background
+     * thread, the user can pick a target before the copy lands — the session
+     * must still open (the bubble does not need the copy; the delete path
+     * re-checks readiness itself).
+     */
     fun acceptTargetOpened(sessionId: String, uriString: String): Entry? {
         val entry = sessions[sessionId] ?: return null
-        if (entry.stage != SessionStage.AWAITING_TARGET ||
+        if ((entry.stage != SessionStage.AWAITING_TARGET &&
+                entry.stage != SessionStage.PREPARING) ||
             entry.session.startedAt < clock() - MAX_AGE_MS ||
             entry.session.source.uri.toString() != uriString
         ) return null

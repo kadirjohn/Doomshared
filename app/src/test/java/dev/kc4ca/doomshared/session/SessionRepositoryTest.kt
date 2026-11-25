@@ -267,14 +267,23 @@ class SessionRepositoryTest {
     }
 
     @Test
-    fun `target signal cannot open unprepared aborted or expired sessions`() {
+    fun `target signal opens PREPARING sessions but not aborted or expired ones`() {
+        // PREPARING must accept: the copy runs on a background thread now,
+        // so the user can pick a target before the copy lands. The bubble
+        // does not need the copy; the delete path re-checks readiness.
         val capture = session("capture")
         val uri = capture.source.uri.toString()
         SessionRepository.put(capture, SessionStage.PREPARING)
-        assertNull(SessionRepository.acceptTargetOpened(capture.id, uri))
-        SessionRepository.advance(capture.id, SessionStage.ABORTED_COPY)
-        assertNull(SessionRepository.acceptTargetOpened(capture.id, uri))
+        val opened = SessionRepository.acceptTargetOpened(capture.id, uri)
+        assertNotNull(opened)
+        assertEquals(SessionStage.TARGET_OPEN, opened!!.stage)
 
+        // ABORTED_COPY stays closed forever.
+        val aborted = session("aborted")
+        SessionRepository.put(aborted, SessionStage.ABORTED_COPY)
+        assertNull(SessionRepository.acceptTargetOpened(aborted.id, aborted.source.uri.toString()))
+
+        // Expired sessions never open.
         val expired = session("expired")
         SessionRepository.put(expired, SessionStage.AWAITING_TARGET)
         fakeNow += 10L * 60 * 1000 + 1

@@ -119,6 +119,14 @@ class ShareCopyManager(private val context: Context) {
         CleanupScheduler.scheduleCopyCleanup(context, sessionId, keepMs)
     }
 
+    /**
+     * Whether a finished copy for this session exists on disk (used as the
+     * auto-delete precondition: deleting the source while the receiver may
+     * still stream the original uri would break the share).
+     */
+    fun copyExists(sessionId: String): Boolean =
+        shareDir.listFiles()?.any { it.isFile && it.name.startsWith("$sessionId.") } == true
+
     private class FileTooLarge : Exception("copy exceeds MAX_COPY_BYTES")
     private class LowSpace : Exception("low free space after copy")
 

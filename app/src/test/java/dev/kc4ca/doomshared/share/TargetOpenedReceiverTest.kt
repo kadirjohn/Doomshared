@@ -201,4 +201,41 @@ class TargetOpenedReceiverTest {
             "auto video must consume the session, was $stage"
         }
     }
+
+    @Test
+    fun `auto mode without a ready copy keeps the source`() {
+        Prefs.get(context).apply {
+            bubbleManualMode = false
+            autoScreenshots = true
+        }
+        // No temp copy on disk (Robolectric cache has none) → the auto
+        // precondition fails → session KEPT, source untouched.
+        val s = session("nocopy1")
+        deliver(s)
+        assertEquals(SessionStage.KEPT, SessionRepository.get(s.id)?.stage)
+    }
+
+    @Test
+    fun `background copy landing after target-open does not regress the session`() {
+        Prefs.get(context).apply {
+            bubbleManualMode = false
+            autoScreenshots = true
+        }
+        val s = session("race1")
+        // Simulate: signal arrives while session is still PREPARING
+        // (background copy in flight) — must open for the bubble path.
+        SessionRepository.put(s, SessionStage.PREPARING)
+        val intent = Intent(Broadcasts.ACTION_TARGET_OPENED).apply {
+            putExtra(Broadcasts.EXTRA_SESSION_ID, s.id)
+            putExtra(Broadcasts.EXTRA_SOURCE_URI, s.source.uri.toString())
+        }
+        TargetOpenedReceiver().apply {
+            senderPackageForTest = Broadcasts.RESOLVER_PACKAGE
+            senderUidForTest = Process.myUid()
+            onReceive(context, intent)
+        }
+        // Preparing accepted; no copy on disk → auto precondition fails;
+        // receiver marks KEPT. The session never wedges in PREPARING.
+        assertEquals(SessionStage.KEPT, SessionRepository.get(s.id)?.stage)
+    }
 }
