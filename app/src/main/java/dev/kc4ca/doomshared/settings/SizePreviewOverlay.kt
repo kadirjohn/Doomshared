@@ -278,6 +278,14 @@ object SizePreviewOverlay {
                     lastMoveTime = 0L
                     if (!confirmPlaying) {
                         when {
+                            // The real bubble's flick-to-dock (owner round 4):
+                            // a QUICK flick toward an edge docks directly with
+                            // the smooth glide — same threshold, same curve.
+                            wasMoved && wantsEdgeSnap(vx) -> animateDock(
+                                panel,
+                                toLeft = vx < 0f,
+                            )
+
                             wasMoved -> startPhysics(panel) // the real release inertia
                             else -> panel.cancelHold()      // plain tap → glow decays
                         }
@@ -425,9 +433,10 @@ object SizePreviewOverlay {
      * instead of crawling. Same curve BubbleOverlay.animateDock uses, so
      * the demo feels identical to the real overlay.
      */
-    private fun animateDock(panel: HoldPanelView) {
+    private fun animateDock(panel: HoldPanelView, toLeft: Boolean? = null) {
         stopAnim()
         freeDemo = false
+        if (toLeft != null) currentBasisLeft = toLeft
         val from = demoCenterX
         val startTime = SystemClock.uptimeMillis()
         animRunnable = object : Runnable {
@@ -453,6 +462,16 @@ object SizePreviewOverlay {
             }
         }.also { handler.postDelayed(it, 16) }
     }
+
+    /**
+     * Flick threshold — identical to the real bubble's wantsEdgeSnap: a fast
+     * release toward an edge docks directly (owner round 4). 4.5dp/frame at
+     * the 60-reference separates a deliberate flick from a drag-stop.
+     */
+    private fun wantsEdgeSnap(velocityX: Float): Boolean =
+        abs(velocityX) > (4.5f * density)
+
+    private val density get() = view?.resources?.displayMetrics?.density ?: 3.2f
 
     private fun stopAnim() {
         animRunnable?.let { handler.removeCallbacks(it) }
