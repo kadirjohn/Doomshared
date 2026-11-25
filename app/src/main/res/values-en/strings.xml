@@ -75,6 +75,12 @@
     <string name="settings_perm_granted">Granted</string>
     <string name="settings_perm_missing">Missing</string>
     <string name="settings_perm_grant">Grant</string>
+
+    <!-- Localized time units -->
+    <string name="unit_ms">%1$d ms</string>
+    <string name="unit_seconds">%1$d s</string>
+    <string name="unit_minutes">%1$d min</string>
+    <string name="copy_keep_off">Off</string>
     <string name="settings_module_scope_hint_systemui">SystemUI</string>
     <string name="settings_module_scope_hint_intentresolver">IntentResolver</string>
 </resources>

@@ -165,11 +165,13 @@ fun snapCopyKeep(ms: Long): Long =
 /** Value formats on slider rows. */
 enum class SliderFormats { MS, SECONDS, PERCENT }
 
-fun formatSlider(value: Float, format: SliderFormats): String = when (format) {
-    SliderFormats.MS -> "${value.toInt()} ms"
+fun formatSlider(ctx: android.content.Context, value: Float, format: SliderFormats): String = when (format) {
+    SliderFormats.MS -> ctx.getString(dev.kc4ca.doomshared.R.string.unit_ms, value.toInt())
     SliderFormats.SECONDS -> {
         val s = value / 1000f
-        if (s >= 60f && s.rem(60f) == 0f) "${s.toInt() / 60} dk" else "${s.toInt()} sn"
+        if (s >= 60f && s.rem(60f) == 0f) ctx.getString(
+            dev.kc4ca.doomshared.R.string.unit_minutes, s.toInt() / 60,
+        ) else ctx.getString(dev.kc4ca.doomshared.R.string.unit_seconds, s.toInt())
     }
     SliderFormats.PERCENT -> "%${value.toInt()}"
 }
@@ -309,6 +311,7 @@ fun SettingsScreen() {
 
             Section(stringResource(R.string.settings_timing_section)) {
                 SliderRow(
+                ctx,
                     icon = Icons.Rounded.Timer,
                     title = stringResource(R.string.settings_hold_threshold),
                     value = holdMs,
@@ -322,6 +325,7 @@ fun SettingsScreen() {
                     prefs.holdThresholdMs = v.toLong()
                 }
                 SliderRow(
+                ctx,
                     icon = Icons.Rounded.Timelapse,
                     title = stringResource(R.string.settings_bubble_timeout),
                     value = bubbleTimeout,
@@ -338,6 +342,7 @@ fun SettingsScreen() {
 
             Section(stringResource(R.string.settings_size_section)) {
                 SliderRow(
+                ctx,
                     icon = Icons.Rounded.ZoomOutMap,
                     title = stringResource(R.string.settings_panel_size),
                     value = panelScale.toFloat(),
@@ -354,6 +359,7 @@ fun SettingsScreen() {
                     SizePreviewOverlay.update(ctx, snapped, iconScale)
                 }
                 SliderRow(
+                ctx,
                     icon = Icons.Rounded.FormatSize,
                     title = stringResource(R.string.settings_icon_size),
                     value = iconScale.toFloat(),
@@ -405,6 +411,7 @@ fun SettingsScreen() {
                 // Owner request: copy-keep lives UNDER auto mode where it
                 // belongs mentally — it is the receiver's safety window.
                 SegmentedItem(
+                    ctx,
                     icon = Icons.Rounded.HourglassTop,
                     title = stringResource(R.string.settings_copy_keep),
                     options = COPY_KEEP_OPTIONS,
@@ -492,9 +499,47 @@ fun SettingsScreen() {
 
 @Composable
 fun HookStatusCard(active: Boolean, busy: Boolean, onRestart: () -> Unit) {
+    // Owner request: active = SUCCESS GREEN (not the monet primary), pending
+    // = alert red — tuned pairs for BOTH light and dark adaptive themes
+    // (M3-style container tones; light uses muted sage不通, dark uses deep
+    // green with high-contrast mint content so it reads "on" in the dark).
+    val dark = androidx.compose.foundation.isSystemInDarkTheme()
+    val (cardColor, onCardColor, accentColor, accentOnColor) = if (active) {
+        if (dark) {
+            listOf(
+                dev.kc4ca.doomshared.ui.StatusColors.darkGreen,
+                dev.kc4ca.doomshared.ui.StatusColors.darkOnGreen,
+                dev.kc4ca.doomshared.ui.StatusColors.darkGreenAccent,
+                dev.kc4ca.doomshared.ui.StatusColors.onAccent,
+            )
+        } else {
+            listOf(
+                dev.kc4ca.doomshared.ui.StatusColors.lightGreen,
+                dev.kc4ca.doomshared.ui.StatusColors.lightOnGreen,
+                dev.kc4ca.doomshared.ui.StatusColors.lightGreenAccent,
+                dev.kc4ca.doomshared.ui.StatusColors.onAccent,
+            )
+        }
+    } else {
+        if (dark) {
+            listOf(
+                dev.kc4ca.doomshared.ui.StatusColors.darkRed,
+                dev.kc4ca.doomshared.ui.StatusColors.darkOnRed,
+                dev.kc4ca.doomshared.ui.StatusColors.darkRedAccent,
+                dev.kc4ca.doomshared.ui.StatusColors.onAccent,
+            )
+        } else {
+            listOf(
+                dev.kc4ca.doomshared.ui.StatusColors.lightRed,
+                dev.kc4ca.doomshared.ui.StatusColors.lightOnRed,
+                dev.kc4ca.doomshared.ui.StatusColors.lightRedAccent,
+                dev.kc4ca.doomshared.ui.StatusColors.onAccent,
+            )
+        }
+    }
     Surface(
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        color = cardColor,
+        contentColor = onCardColor,
         shape = RoundedCornerShape(28.dp),
         modifier = Modifier
             .fillMaxWidth()
@@ -506,7 +551,7 @@ fun HookStatusCard(active: Boolean, busy: Boolean, onRestart: () -> Unit) {
                     Modifier
                         .size(48.dp)
                         .background(
-                            MaterialTheme.colorScheme.primary,
+                            accentColor,
                             RoundedCornerShape(16.dp),
                         ),
                     contentAlignment = Alignment.Center,
@@ -514,7 +559,7 @@ fun HookStatusCard(active: Boolean, busy: Boolean, onRestart: () -> Unit) {
                     Icon(
                         if (active) Icons.Rounded.VerifiedUser else Icons.Rounded.ErrorOutline,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
+                        tint = accentOnColor,
                     )
                 }
                 Column {
@@ -525,7 +570,7 @@ fun HookStatusCard(active: Boolean, busy: Boolean, onRestart: () -> Unit) {
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = accentColor,
                     )
                     Text(
                         stringResource(
@@ -696,6 +741,7 @@ fun ToggleRow(
 
 @Composable
 fun SliderRow(
+    ctx: android.content.Context,
     icon: ImageVector,
     title: String,
     value: Float,
@@ -735,7 +781,7 @@ fun SliderRow(
             modifier = Modifier.weight(1f),
         )
         Text(
-            formatSlider(value, format),
+            formatSlider(ctx, value, format),
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.primary,
@@ -746,6 +792,7 @@ fun SliderRow(
 /** A6: copy-keep as a 4-option segmented choice group. */
 @Composable
 fun SegmentedItem(
+    ctx: android.content.Context,
     icon: ImageVector,
     title: String,
     options: LongArray,
@@ -785,7 +832,7 @@ fun SegmentedItem(
                             .clickable { onSelect(ms) },
                     ) {
                         Text(
-                            copyKeepLabel(ms),
+                            copyKeepLabel(ctx, ms),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             modifier = Modifier.padding(vertical = 10.dp),
@@ -800,10 +847,12 @@ fun SegmentedItem(
     }
 }
 
-fun copyKeepLabel(ms: Long): String = when {
-    ms <= 0 -> "Kapalı"
-    ms >= 60_000 -> "${ms / 60_000} dk"
-    else -> "${ms / 1000} sn"
+fun copyKeepLabel(ctx: android.content.Context, ms: Long): String = when {
+    ms <= 0 -> ctx.getString(dev.kc4ca.doomshared.R.string.copy_keep_off)
+    ms >= 60_000 -> ctx.getString(
+        dev.kc4ca.doomshared.R.string.unit_minutes, (ms / 60_000).toInt(),
+    )
+    else -> ctx.getString(dev.kc4ca.doomshared.R.string.unit_seconds, (ms / 1000).toInt())
 }
 
 // ------------------------------------------------------------ A8 dialog

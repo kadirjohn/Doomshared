@@ -476,13 +476,14 @@ internal class BubbleOverlay(
         val target = if (dockLeft) flush else w - flush
         val from = centerX
         val startTime = android.os.SystemClock.uptimeMillis()
-        // Owner: after an edge BOUNCE the re-dock read as sluggish. The
-        // bounce leaves only a short distance and
-        // the old flat 220ms made that tail crawl. Distance-scaled now:
-        // full-edge crossing keeps the familiar 220ms glide, short
-        // post-bounce hops get proportionally snappier docks.
+        // Owner (round 6): still too slow after the bounce. Previously
+        // flat 220ms; first fix scaled by distance but kept a soft floor.
+        // Now a snappier curve: full crossing = 180ms (the whole dock
+        // choreography read fast-but-smooth in trials), short post-bounce
+        // hops bottom out at ~70ms with a keener ease so the pill "tacks"
+        // into the edge instead of crawling.
         val travel = abs(target - from)
-        val duration = (travel / (view.pillWidthPx * 3f)).coerceIn(0.35f, 1f) * 220L
+        val duration = (travel / (view.pillWidthPx * 2.2f)).coerceIn(0.38f, 1f) * 180L
 
         animRunnable = object : Runnable {
             override fun run() {
