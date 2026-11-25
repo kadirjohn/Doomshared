@@ -133,8 +133,10 @@ class SettingsActivity : ComponentActivity() {
 /** The four copy-keep options (redesign A6). */
 val COPY_KEEP_OPTIONS = longArrayOf(30_000, 60_000, 300_000, 900_000)
 
-/** How recent a module event proves the hook is live (A2). */
-private const val HOOK_LIVE_WINDOW_MS = 10L * 60 * 1000
+/** How recent a module event proves the hook is live (A2): the ping is
+ *  sent at every SystemUI/resolver injection — in practice after each
+ *  restart — so a 24h window keeps the card truthful between them. */
+private const val HOOK_LIVE_WINDOW_MS = 24L * 60 * 60 * 1000
 
 /** One-time migration: snap a legacy slider value to the nearest option. */
 fun snapCopyKeep(ms: Long): Long =

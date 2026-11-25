@@ -91,6 +91,13 @@
             android:exported="true"
             android:permission="android.permission.START_ACTIVITY_AS_CALLER" />
 
+        <!-- A2 live-hook ping from the module's hooked processes. Only ever
+             writes our own prefs (see HookPingReceiver); signature guard is
+             optional — a forged ping only affects the settings status card. -->
+        <receiver
+            android:name=".share.HookPingReceiver"
+            android:exported="true" />
+
         <receiver
             android:name=".delete.DeleteDialogResultReceiver"
             android:exported="false" />

@@ -19,6 +19,9 @@ import dev.kc4ca.doomshared.bubble.HoldPanelView
 object SizePreviewOverlay {
 
     private var windowContext: Context? = null
+
+    /** Dock basis of the preview pill (A7): matches the real bubble's. */
+    private var currentBasisLeft = true
     private var view: HoldPanelView? = null
     private var hideRunnable: Runnable? = null
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -41,7 +44,6 @@ object SizePreviewOverlay {
             val panel = HoldPanelView(windowContext!!).apply {
                 onHoldConfirmed = null // preview only
             }
-            setMorph(0f)
 
             // Where the real bubble docks: remembered dock position if the
             // user ever placed one, else the right edge at the panel's
@@ -50,6 +52,15 @@ object SizePreviewOverlay {
             val dockLeft = saved == null ||
                 dev.kc4ca.doomshared.bubble.PanelState.isDockLeft(windowContext!!)
             currentBasisLeft = dockLeft
+
+            // Shape BEFORE measuring (window width depends on the morph
+            // metrics): morph 0 = flush half-pill on the docked edge,
+            // flat side ON that edge (left dock → flat left, right dock →
+            // the rounded end faces left, flat side hugs the right edge).
+            panel.setMorph(0f, basisLeft = dockLeft)
+            panel.measure(
+                View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED,
+            )
 
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -61,22 +72,12 @@ object SizePreviewOverlay {
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.TOP or Gravity.LEFT
-                y = saved?.second ?: defaultDockTopPx(panel)
                 x = if (dockLeft) 0 else {
-                    appContext.resources.displayMetrics.widthPixels - panel.measuredWidth
+                    (appContext.resources.displayMetrics.widthPixels -
+                        panel.measuredWidth).coerceAtLeast(0)
                 }
+                y = saved?.second ?: defaultDockTopPx(panel)
             }
-
-            panel.measure(
-                View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED,
-            )
-            if (dockLeft) {
-                params.x = 0
-            } else {
-                params.x = (appContext.resources.displayMetrics.widthPixels -
-                    panel.measuredWidth).coerceAtLeast(0)
-            }
-            params.y = saved?.second ?: defaultDockTopPx(panel)
 
             wm.addView(panel, params)
             view = panel
@@ -101,12 +102,6 @@ object SizePreviewOverlay {
         val dm = panel.resources.displayMetrics
         return (dm.heightPixels * 2 / 3 - panel.measuredHeight / 2).coerceAtLeast(0)
     }
-
-    private fun setMorph(t: Float) {
-        view?.setMorph(t, basisLeft = currentBasisLeft)
-    }
-
-    private var currentBasisLeft = false
 
     /** Show/update the preview at the given scale percentages. */
     fun update(ctx: Context, panelScalePercent: Int, iconScalePercent: Int) {

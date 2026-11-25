@@ -39,7 +39,12 @@ class DoomsharedModule : XposedModule() {
         null
     }
 
-    /** Best-effort heartbeat write; read-only editors are expected on some frameworks. */
+    /**
+     * Hook heartbeat (redesign A2): Vector 2.2 remote-prefs editors are
+     * read-only, so instead of writing prefs the module broadcasts a ping
+     * the app's HookPingReceiver records. Sent from the hooked process
+     * itself right after the hooks land — that IS the live proof.
+     */
     private fun writeHeartbeat(active: Boolean) {
         try {
             remotePrefs()?.edit()
@@ -49,10 +54,32 @@ class DoomsharedModule : XposedModule() {
                     System.currentTimeMillis(),
                 )
                 ?.apply()
-        } catch (t: Throwable) {
-            // Some remote-prefs Editors are read-only (Vector 2.2): the hook
-            // itself is what matters; the heartbeat is cosmetic.
-            log(LOG_WARN, LOG_TAG, "heartbeat write skipped (read-only editor?): ${t.message}")
+        } catch (_: Throwable) {
+            // Expected on Vector 2.2 (read-only editor) — the ping below is
+            // the reliable path.
+        }
+        if (active) sendHookPing()
+    }
+
+    private fun sendHookPing() {
+        runCatching {
+            val ctxClass = Class.forName("android.app.ActivityThread")
+                .getMethod("currentApplication").invoke(null) as? android.content.Context
+            ctxClass ?: return
+            val ping = android.content.Intent(dev.kc4ca.doomshared.util.Broadcasts.ACTION_HOOK_PING).apply {
+                setClassName(
+                    "dev.kc4ca.doomshared",
+                    "dev.kc4ca.doomshared.share.HookPingReceiver",
+                )
+                putExtra(
+                    dev.kc4ca.doomshared.util.Broadcasts.EXTRA_HOOK_TARGET,
+                    android.os.Process.myUid().toString(),
+                )
+            }
+            ctxClass.sendBroadcast(ping)
+            log(LOG_INFO, LOG_TAG, "hook ping sent")
+        }.onFailure {
+            log(LOG_WARN, LOG_TAG, "hook ping failed: ${it.message}")
         }
     }
 
