@@ -49,6 +49,15 @@ class ShareFlowActivity : Activity() {
             return
         }
 
+        // The module's event reaching us IS the live proof that the hook is
+        // wired (Vector 2.2 remote-prefs editors are read-only, so the module
+        // itself cannot record a heartbeat — A2 accuracy relies on this).
+        Prefs.get(this).apply {
+            hookActive = true
+            lastHookHeartbeat = System.currentTimeMillis()
+        }
+
+
         val prefs = Prefs.get(this)
         if (!copyRequired(prefs, session.kind)) {
             // Observer architecture: the receiver reads the ORIGINAL uri —

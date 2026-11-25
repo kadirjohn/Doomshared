@@ -133,6 +133,9 @@ class SettingsActivity : ComponentActivity() {
 /** The four copy-keep options (redesign A6). */
 val COPY_KEEP_OPTIONS = longArrayOf(30_000, 60_000, 300_000, 900_000)
 
+/** How recent a module event proves the hook is live (A2). */
+private const val HOOK_LIVE_WINDOW_MS = 10L * 60 * 1000
+
 /** One-time migration: snap a legacy slider value to the nearest option. */
 fun snapCopyKeep(ms: Long): Long =
     COPY_KEEP_OPTIONS.minBy { kotlin.math.abs(it - ms) }
@@ -191,10 +194,14 @@ fun SettingsScreen() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Hook state fresh-read per uiVersion (A2): the status card reflects the
-    // module heartbeat whenever the screen resumes — e.g. after a restart.
-    val hookActive = remember(uiVersion) { prefs.hookActive }
-    val hookHeartbeat = remember(uiVersion) { prefs.lastHookHeartbeat }
+    // Hook state fresh-read per uiVersion (A2): a module share-event within
+    // the last 10 minutes proves the hook is live (Vector 2.2's read-only
+    // remote-prefs mean the module itself cannot write the heartbeat; the
+    // app records it when the module's event arrives).
+    val hookActive = remember(uiVersion) {
+        prefs.hookActive &&
+            System.currentTimeMillis() - prefs.lastHookHeartbeat < HOOK_LIVE_WINDOW_MS
+    }
 
     fun showSnack(msg: String) {
         scope.launch { snackbar.showSnackbar(msg) }
@@ -248,7 +255,7 @@ fun SettingsScreen() {
                 .fillMaxSize()
                 .padding(inner)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(28.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Text(
                 stringResource(R.string.settings_subtitle),
@@ -545,8 +552,10 @@ fun Item(
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     LeadingIcon(icon, iconError)
+                    // title/value head takes the remaining width
                     content()
                 }
+                // full-width body (slider / segmented group) BELOW the head
                 trail?.invoke()
             }
         } else {
@@ -631,29 +640,39 @@ fun SliderRow(
     isGroupLast: Boolean,
     onChange: (Float) -> Unit,
 ) {
-    Item(icon = icon, isGroupFirst = isGroupFirst, isGroupLast = isGroupLast, column = true) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.weight(1f),
+    Item(
+        icon = icon,
+        isGroupFirst = isGroupFirst,
+        isGroupLast = isGroupLast,
+        column = true,
+        trail = {
+            // Full-width continuous track below the title row (A6):
+            // value snaps to `step` on change, steps=0 (no dots).
+            Slider(
+                value = value,
+                onValueChange = { raw ->
+                    val snapped = (raw / step).toInt() * step
+                    onChange(snapped.coerceIn(range.start, range.endInclusive))
+                },
+                valueRange = range,
+                steps = 0,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
             )
-            Text(
-                formatSlider(value, format),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        // Continuous track (steps=0); the value snaps to `step` on change.
-        Slider(
-            value = value,
-            onValueChange = { raw ->
-                val snapped = (raw / step).toInt() * step
-                onChange(snapped.coerceIn(range.start, range.endInclusive))
-            },
-            valueRange = range,
-            steps = 0,
+        },
+    ) {
+        // Head: icon + title + primary-colored value (weight in the head Row).
+        Text(
+            title,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            formatSlider(value, format),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
         )
     }
 }
@@ -667,40 +686,51 @@ fun SegmentedItem(
     selectedMs: Long,
     onSelect: (Long) -> Unit,
 ) {
+    val lastIndex = options.size - 1
     Item(
         icon = icon,
         isGroupFirst = false,
         isGroupLast = true,
         column = true,
-    ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            options.forEach { ms ->
-                val selected = ms == selectedMs
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (selected) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.surfaceContainerHighest,
-                    contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onSelect(ms) },
-                ) {
-                    Text(
-                        copyKeepLabel(ms),
-                    style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(vertical = 10.dp),
-                        textAlign = TextAlign.Center,
-                    )
+        trail = {
+            // The 4-option group fills the row width below the title (A6).
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                options.forEachIndexed { i, ms ->
+                    val selected = ms == selectedMs
+                    val shape = when {
+                        options.size == 1 -> RoundedCornerShape(20.dp)
+                        i == 0 -> RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
+                        i == lastIndex -> RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)
+                        else -> RoundedCornerShape(8.dp)
+                    }
+                    Surface(
+                        shape = shape,
+                        color = if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onSelect(ms) },
+                    ) {
+                        Text(
+                            copyKeepLabel(ms),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            modifier = Modifier.padding(vertical = 10.dp),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
             }
-        }
+        },
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
     }
 }
 
