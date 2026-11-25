@@ -497,7 +497,9 @@ object SizePreviewOverlay {
                 if (ctx === windowContext) windowContext = null
             }
             if (panel.isFree) {
-                // Real exitFade choreography for the free circle.
+                // Real exitFade choreography for the free squircle — plus
+                // the same 1-frame-reappear guard the real bubble got.
+                panel.markExiting()
                 panel.animate()
                     .alpha(0f)
                     .scaleX(0.85f).scaleY(0.85f)
@@ -506,7 +508,8 @@ object SizePreviewOverlay {
                     .withEndAction(gone)
                     .start()
             } else {
-                // Real exitSlide choreography for the docked pill.
+                // Real exitSlide choreography for the docked pill + guard.
+                panel.markExiting()
                 val outX = panel.slideDistancePx
                 panel.animate()
                     .translationX(if (currentBasisLeft) -outX else outX)
@@ -603,6 +606,8 @@ object SizePreviewOverlay {
         panel.setOnTouchListener(null)
         // Same exit rule as the real bubble's dismissals: the FREE circle
         // fades in place; the docked pill slides back out its edge (A7).
+        // markExiting guards the same 1-frame reappear the real bubble had.
+        panel.markExiting()
         if (panel.isFree) {
             panel.animate()
                 .alpha(0f)

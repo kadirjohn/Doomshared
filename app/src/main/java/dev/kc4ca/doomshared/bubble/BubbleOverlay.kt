@@ -573,8 +573,12 @@ internal class BubbleOverlay(
         )
     }
 
-    /** Gentle in-place fade for the free circle. */
+    /** Gentle in-place fade for the free squircle. */
     private fun exitFade(view: HoldPanelView) {
+        // 1-frame-reappear guard (owner's latest log): no frame callbacks and
+        // no draws may fire once the exit starts — a late hold/intro tick
+        // could repaint a full silhouette one frame after the fade's zero.
+        view.markExiting()
         view.animate()
             .alpha(0f)
             .scaleX(0.85f)
@@ -586,6 +590,8 @@ internal class BubbleOverlay(
     }
 
     private fun exitSlide(view: HoldPanelView) {
+        // Same guard as exitFade — the slide must be the LAST thing drawn.
+        view.markExiting()
         val exitX = view.slideDistancePx
         view.animate()
             .translationX(if (basisLeft) -exitX else exitX)

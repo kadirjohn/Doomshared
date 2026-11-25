@@ -28,14 +28,25 @@ import kotlin.math.sin
  * Draws the delete-confirm bubble and advances the hold animation on
  * display frames.
  *
- * Shape (owner request: smooth corner↔circle morph): the panel is a
+ * Shape (owner request: squircle free bubble): the silhouette is a
  * CONTINUOUS morph `morphT ∈ [0..1]` between the half-pill (t=0, flat side
  * flush against the screen edge, inner end a perfect semicircle) and the
- * full circle (t=1, centered). No discrete shape switch, no relayout:
- * the window is fixed size (button + padding), the silhouette interpolates
- * its width and corner radii every frame. The inner end keeps radius
- * min(side/2, height/2) — already a semicircle — so the pill→circle path is
- * a single lerp: side 82→54dp, flat corners 0→r.
+ * SYMMETRIC n=4.5 SQUIRCLE (t=1, centered, same 54×54dp footprint the old
+ * circle had). The morph interpolates the two contours' RADIAL PROFILES at
+ * matching angles (owner spec: capsule↔squircle per-angle contour points),
+ * so every intermediate frame is one continuous closed contour — no
+ * discrete shape switch, no relayout, both dock bases converge to the
+ * identical free squircle.
+ *
+ * Icon (owner request: tip toward the screen edge stays, body-centered ×):
+ * the backspace is drawn as two separate vector paths — the outer shell
+ * (sampled contour stations that MIRROR by lerping each station against
+ * its x-flip, so the triangle tip snaps to no position but glides through
+ * the sides as the dock basis approaches the LEFT edge) and the × cross,
+ * which is FIXED on its own axes. The shell's wedge tip trails on the
+ * right dock / free position and points INTO the screen when the pill
+ * docks flush at the left edge — the × crossing stays the bubble's true
+ * optical center throughout (centered on the shell's body mass).
  *
  * Size (handoff §1): dp base metrics scale with display density; on top of
  * that the user scales the panel (and independently the icon) 60–160%.
@@ -70,7 +81,16 @@ class HoldPanelView(
     private val borderRect = RectF()
     private val silhouette = Path()
     private val border = Path()
-    private val icon = PathParser().parsePathString(BACKSPACE_PATH).toPath().asAndroidPath()
+    private val iconShell = Path()
+    private val iconCross = Path()
+
+    /** Squircle exponent; shared with the pre-rendered constants below. */
+    private val squircleN = 4.5f
+
+    init {
+        // × cross: FIXED path (never mirrors — owner spec), parsed ONCE.
+        iconCross.set(PathParser().parsePathString(BACKSPACE_CROSS_PATH).toPath().asAndroidPath())
+    }
 
     internal val slideDistancePx get() = buttonWidthPx + dp(20f)
 
@@ -146,6 +166,27 @@ class HoldPanelView(
     var onHoldConfirmed: (() -> Unit)? = null
     var holdProgress: Float = 0f
         private set
+
+    /**
+     * Owner's 1-frame-reappear glitch (close sequence): once the owning
+     * overlay starts its exit, the panel must draw NOTHING more — the exit
+     * animator's final frames and a late Choreographer hold/intro tick could
+     * repaint a full-alpha silhouette for one frame after the fade's zero.
+     * The overlay sets this before starting the exit animation.
+     */
+    var exitStarted = false
+        private set
+
+    /** Owner-overlay API: freeze all drawing and stop frame callbacks. */
+    fun markExiting() {
+        exitStarted = true
+        introRunning = false
+        introBreath = 0f
+        holding = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+        frameScheduled = false
+        invalidate()
+    }
 
     /**
      * Entrance BREATH (owner request, iPhone-camera-yellow): while the
@@ -225,6 +266,67 @@ class HoldPanelView(
     private var farGlow: Bitmap? = null
     private var innerGlow: Bitmap? = null
 
+    // ———————————————————————————————— squircle silhouette geometry
+
+    /**
+     * Radial profile of the free squircle at angle θ (owner spec: n=4.5
+     * superellipse, same bounding box the old circle had). Solved from
+     * |x/a|ⁿ + |y/b|ⁿ = 1 for r along (cosθ, sinθ):
+     * r = ((|cosθ|/a)ⁿ + (|sinθ|/b)ⁿ)^(−1/n). Symmetric in both axes —
+     * both dock directions reach this exact shape at morphT = 1.
+     */
+    private fun squircleRadiusAt(theta: Float, halfW: Float, halfH: Float): Float {
+        val n = squircleN.toDouble()
+        val cxTerm = Math.pow(kotlin.math.abs(kotlin.math.cos(theta)).toDouble() / halfW, n)
+        val syTerm = Math.pow(kotlin.math.abs(kotlin.math.sin(theta)).toDouble() / halfH, n)
+        val sum = cxTerm + syTerm
+        if (sum <= 0.0) return 0f
+        return Math.pow(1.0 / sum, 1.0 / n).toFloat()
+    }
+
+    /**
+     * Radial profile of the DOCKED half-capsule at angle θ around the
+     * silhouette's center, in the capsule's own frame (flat flush side
+     * WEST, rounded end EAST — the basisLeft geometry; the right dock
+     * evaluates this at the mirrored angle). The origin lies INSIDE the
+     * capsule, so the boundary along a ray is its farthest union exit:
+     *  - west flat wall  x=−halfW (|y| ≤ halfH),
+     *  - top/bottom walls y=±halfH (−halfW ≤ x ≤ capCx),
+     *  - the rounded cap: circle (capCx=halfW−halfH, 0) radius halfH,
+     *    counted only when the exit point lies east of the cap tangent
+     *    (x ≥ capCx) — west of it the wall covers the disk's interior.
+     */
+    private fun pillRadiusAt(theta: Float, halfH: Float, halfW: Float): Float {
+        val c = kotlin.math.cos(theta)
+        val s = kotlin.math.sin(theta)
+        val capCx = halfW - halfH
+        val cands = ArrayList<Float>(3)
+
+        // West flat wall.
+        if (c < -1e-4f) {
+            val t = -halfW / c
+            if (kotlin.math.abs(s * t) <= halfH + 0.01f) cands.add(t)
+        }
+        // North/south walls: valid across the rectangle part (x ≤ capCx).
+        if (kotlin.math.abs(s) > 1e-4f) {
+            val t = halfH / kotlin.math.abs(s)
+            val x = c * t
+            if (x >= -halfW - 0.01f && x <= capCx + 0.01f) cands.add(t)
+        }
+        // Rounded cap — the far (exit) root; the origin is inside the disk.
+        val b = capCx * c
+        val cc = capCx * capCx - halfH * halfH
+        val disc = b * b - cc
+        if (disc >= 0f && c > 1e-4f) {
+            val t = b + kotlin.math.sqrt(disc)
+            if (t > 0f && c * t >= capCx - 0.01f) cands.add(t)
+        }
+        if (cands.isEmpty()) return halfH
+        var best = cands[0]
+        for (k in 1 until cands.size) if (cands[k] < best) best = cands[k]
+        return best
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         // FIXED window for every morph state (glitch fix): no re-measure
         // when the shape changes, ever.
@@ -250,32 +352,20 @@ class HoldPanelView(
         button.set(left, top, left + side, top + buttonHeightPx)
         if (button.isEmpty) return
 
-        // Corner radii (order: TL, TR, BR, BL — x,y per corner): flat side
-        // rounds in from 0, inner end stays a full semicircle; t=1 yields a
-        // perfect circle, t=0 the exact original half-pill.
-        val rIn = min(buttonHeightPx / 2f, side / 2f)
-        val rFlat = t * rIn
-        val corners = if (basisLeft) {
-            floatArrayOf(rFlat, rFlat, rIn, rIn, rIn, rIn, rFlat, rFlat)
-        } else {
-            floatArrayOf(rIn, rIn, rFlat, rFlat, rFlat, rFlat, rIn, rIn)
-        }
-        silhouette.rewind()
-        silhouette.addRoundRect(button, corners, Path.Direction.CW)
+        // Continuous polar contour (owner squircle spec): sample the squircle
+        // and half-pill radial profiles at the SAME angles and lerp — the
+        // capsule↔squircle transition is one continuous closed contour at
+        // every morph value, both dock bases converge at t=1.
+        buildSilhouettePath(t)
 
+        // Inner offset for the border stroke, following the same contour.
         val inset = borderPaint.strokeWidth / 2f
         borderRect.set(button)
         borderRect.left += inset
         borderRect.top += inset
         borderRect.right -= inset
         borderRect.bottom -= inset
-        val bCorners = FloatArray(8) { i ->
-            (corners[i] - inset).coerceAtLeast(0f).coerceAtMost(
-                min(borderRect.width(), borderRect.height()) / 2f,
-            )
-        }
-        border.rewind()
-        border.addRoundRect(borderRect, bCorners, Path.Direction.CW)
+        buildSilhouettePath(t, into = border, box = borderRect)
 
         surfacePaint.shader = gradient(115.0, 0xEB36383F.toInt(), 0xEB25272D.toInt())
         redPaint.shader = gradient(120.0, 0xFFA94449.toInt(), 0xFF692C35.toInt())
@@ -285,6 +375,47 @@ class HoldPanelView(
             floatArrayOf(0f, 0.40f, 1f),
             Shader.TileMode.CLAMP,
         )
+    }
+
+    /**
+     * Build the continuous silhouette contour for morph [t] into [path].
+     *
+     * The pill profile is oriented so its rounded end seamlessly becomes
+     * the squircle's outer contour as t→1, and squircle↔pill are sampled at
+     * the same polar angles around the shared center; every intermediate
+     * frame is the lerp of the two radial profiles (a single closed smooth
+     * contour — no cracks, no pop between bucket rebuilds).
+     *
+     * The border stroke uses the same builder with a slightly inset rect.
+     */
+    private fun buildSilhouettePath(t: Float, into: Path = silhouette, box: RectF = button) {
+        into.rewind()
+        val cx = box.centerX()
+        val cy = box.centerY()
+        val halfH = box.height() / 2f
+        val halfW = box.width() / 2f
+        // Dock orientation semantics: pillRadiusAt's capsule frame has its
+        // FLAT side WEST. Docked LEFT → flat side west → no reflection;
+        // docked RIGHT → flat side east → evaluate at the mirrored angle.
+        val reflect = !basisLeft
+
+        var first = true
+        var i = 0
+        while (i <= SILHOUETTE_STEPS) {
+            val theta = (2.0 * Math.PI * i / SILHOUETTE_STEPS).toFloat()
+            // Squircle profile: symmetric, same from both bases.
+            val rSq = squircleRadiusAt(theta, halfW, halfH)
+            // Pill profile in WORLD orientation: rotate angle into the pill's
+            // local frame (flat side flush), evaluate, rotate back.
+            val worldTheta = if (reflect) (Math.PI - theta).toFloat() else theta
+            val rPill = pillRadiusAt(worldTheta, halfH, halfW)
+            val r = rPill + (rSq - rPill) * t
+            val px = cx + r * kotlin.math.cos(theta)
+            val py = cy + r * kotlin.math.sin(theta)
+            if (first) { into.moveTo(px, py); first = false } else into.lineTo(px, py)
+            i++
+        }
+        into.close()
     }
 
     private fun gradient(angle: Double, startColor: Int, endColor: Int): LinearGradient {
@@ -460,7 +591,7 @@ class HoldPanelView(
     }
 
     override fun onDraw(canvas: Canvas) {
-        if (button.isEmpty) return
+        if (exitStarted || button.isEmpty) return
         val t = HoldCurve.visual(holdProgress)
 
         neutralShadow?.let { drawShadow(canvas, it, Color.BLACK, 0.27f * (1f - t * 0.5f)) }
@@ -511,10 +642,27 @@ class HoldPanelView(
         val iconPx = (dp(33f) * panelScale * iconScale).coerceAtMost(maxIconPx)
         val scale = iconPx / 24f * (1f - 0.07f * t)
         // Docked pills nudge the icon slightly away from the flat edge (v3);
-        // the nudge slides to 0 as the shape centers into the circle —
+        // the nudge slides to 0 as the shape centers into the squircle —
         // continuous, so the icon never pops.
         val nudge = (1f - morphT) * dp(3.5f) * panelScale * (if (basisLeft) 1f else -1f)
-        val centerX = button.centerX() + nudge
+
+        // Owner mirror spec: the wedge tip trails on the RIGHT dock and mid-
+        // positions; gliding toward the LEFT dock edge, the tip softly flips
+        // to point INTO the screen below morphT ≈ 0.66. mirror ∈ [0..1] is
+        // the flip amount; station lerp does the glide (see buildIconShell).
+        val mirror = if (basisLeft) {
+            val q = ((0.66f - morphT) / 0.66f).coerceIn(0f, 1f)
+            q * q * (3f - 2f * q) // smoothstep
+        } else 0f
+
+        // The × crossing (grid 14.4, 12) is the icon's ANCHOR point: it sits
+        // at the bubble's optical center — centered on the shell body in the
+        // free squircle, nudged away from the flat edge when docked. The X
+        // never mirrors: it stays on its own axes (owner spec).
+        val anchorX = 14.4f
+        val centerX = button.centerX() + nudge + 2.4f * scale * (1f - morphT)
+        val centerY = button.centerY()
+
         // Base: resting grey → red-hold tint. The intro breath blends the
         // amber glow FIRST (never together with the red — startHold cancels
         // the breath, so the two never compete).
@@ -533,10 +681,59 @@ class HoldPanelView(
             ) else shadowColor,
         )
         val save = canvas.save()
-        canvas.translate(centerX - 12f * scale, button.centerY() - 12f * scale)
+        // Draw both icon parts around the × anchor: the shell is mirrored by
+        // station-lerp, the cross is fixed.
+        canvas.translate(centerX - anchorX * scale, centerY - 12f * scale)
         canvas.scale(scale, scale)
-        canvas.drawPath(icon, iconPaint)
+        buildIconShell(mirror)
+        canvas.drawPath(iconShell, iconPaint)
+        canvas.drawPath(iconCross, iconPaint)
         canvas.restoreToCount(save)
+    }
+
+    /**
+     * The backspace icon SHELL as measured contour stations (owner spec):
+     * the ORIGINAL shell path is resampled into stations via PathMeasure;
+     * mirroring lerps each station against its x-flipped counterpart
+     * around the \u00d7 anchor (14.4) \u2014 the wedge tip glides smoothly across
+     * the anchor, one closed contour at every mirror value. The \u00d7 cross
+     * is a separate FIXED path (never mirrors).
+     */
+    private fun buildIconShell(mirror: Float) {
+        val pts = iconShellStations
+        iconShell.rewind()
+        var first = true
+        for (i in pts.indices) {
+            val (x0, y0) = pts[i]
+            // x-flip around the anchor: 2\u00b7anchor \u2212 x.
+            val xm = 2f * CROSS_ANCHOR_X - x0
+            val x = x0 + (xm - x0) * mirror
+            if (first) { iconShell.moveTo(x, y0); first = false }
+            else iconShell.lineTo(x, y0)
+        }
+        iconShell.close()
+    }
+
+    /**
+     * Contour stations of the original BACKSPACE shell (24-unit grid):
+     * PathMeasure resample of the parsed shell path, computed ONCE (owner
+     * spec: never re-parse the SVG per frame).
+     */
+    private val iconShellStations: List<Pair<Float, Float>> by lazy {
+        val shellPath = PathParser().parsePathString(BACKSPACE_SHELL_PATH)
+            .toPath().asAndroidPath()
+        val measure = android.graphics.PathMeasure(shellPath, false)
+        val len = measure.length
+        val pos = FloatArray(2)
+        val out = ArrayList<Pair<Float, Float>>(ICON_STEPS + 1)
+        var i = 0
+        while (i <= ICON_STEPS) {
+            val d = len * i / ICON_STEPS
+            measure.getPosTan(d, pos, null)
+            out.add(pos[0] to pos[1])
+            i++
+        }
+        out
     }
 
     private fun alpha(opacity: Float): Int = (255f * opacity).roundToInt()
@@ -552,6 +749,19 @@ class HoldPanelView(
         /** Coarse morph buckets for mask regeneration while dragging. */
         private const val MASK_BUCKETS = 4
 
+        /** Polar sampling resolution: silhouette contour + icon stations. */
+        internal const val SILHOUETTE_STEPS = 96
+        internal const val ICON_STEPS = 72
+
+        /** × crossing (grid x) — the icon's anchor; the shell mirrors about it. */
+        internal const val CROSS_ANCHOR_X = 14.4f
+
+        /** The shell OUTLINE alone (no ×) — mirrored by station lerp. */
+        internal const val BACKSPACE_SHELL_PATH =
+            "M9.2 4.8h10.1A2.7 2.7 0 0 1 22 7.5v9a2.7 2.7 0 0 1-2.7 2.7H9.2" +
+                "a2.7 2.7 0 0 1-2.06-.95L2.4 12.9a1.35 1.35 0 0 1 0-1.8" +
+                "l4.74-5.35A2.7 2.7 0 0 1 9.2 4.8Z"
+
         /** Single background worker for mask blurs (never on the UI thread). */
         private val MASK_EXECUTOR = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
             Thread(r, "doomshared-masks").apply { isDaemon = true }
@@ -565,5 +775,8 @@ class HoldPanelView(
                 // x 7.1..22 → visual center ≈14.4), not the overall bbox
                 // center (12) — at 12 the X read as shifted left.
                 " M11.4 9l6 6m0-6-6 6"
+
+        /** The × cross as its own path — fixed on its own axes, never mirrored. */
+        internal const val BACKSPACE_CROSS_PATH = "M11.4 9l6 6m0-6-6 6"
     }
 }
