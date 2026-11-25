@@ -241,4 +241,64 @@ class SessionRepositoryTest {
         }
         assertNotNull(SessionRepository.get("overflow"))
     }
+
+    // -------------------------------------------------------- findByUri
+
+    /**
+     * findByUri is the v0.2 join key: the resolver-side TARGET_OPENED event
+     * carries only the source URI — it must resolve to the most recent open
+     * session with that URI, never to a terminal one (a stale resurrecting
+     * callback must not re-trigger anything).
+     */
+    @Test
+    fun `findByUri returns most recent non-terminal session for uri`() {
+        val old = session("older", startedAt = fakeNow)
+        val fresh = session("newer", startedAt = fakeNow + 50)
+        // Same source URI for both.
+        SessionRepository.put(old.copy(source = old.source))
+        SessionRepository.put(fresh.copy(source = fresh.source))
+
+        // Advance only the true flow's early session (same uri here; craft distinct uris):
+        SessionRepository.clearForTesting()
+
+        val uriA = Uri.parse("content://media/external/images/media/100")
+        val uriB = Uri.parse("content://media/external/images/media/101")
+        val a1 = ShareSession(
+            id = "a1", source = MediaIdentity(uriA, 42, "external", "image/png"),
+            kind = CaptureKind.SCREENSHOT, startedAt = fakeNow,
+        )
+        val a2 = ShareSession(
+            id = "a2", source = MediaIdentity(uriA, 42, "external", "image/png"),
+            kind = CaptureKind.SCREENSHOT, startedAt = fakeNow + 10,
+        )
+        val b = ShareSession(
+            id = "b", source = MediaIdentity(uriB, 42, "external", "image/png"),
+            kind = CaptureKind.SCREENSHOT, startedAt = fakeNow + 20,
+        )
+        SessionRepository.put(a1, SessionStage.ABORTED_COPY) // terminal
+        SessionRepository.put(a2, SessionStage.AWAITING_TARGET)
+        SessionRepository.put(b, SessionStage.AWAITING_TARGET)
+
+        val hit = SessionRepository.findByUri(uriA.toString())
+        assertNotNull(hit)
+        assertEquals("must match the non-terminal one, not the terminal", "a2", hit!!.session.id)
+
+        val hitB = SessionRepository.findByUri(uriB.toString())
+        assertNotNull(hitB)
+        assertEquals("b", hitB!!.session.id)
+    }
+
+    @Test
+    fun `findByUri returns null for unknown or all-terminal uris`() {
+        val uriC = Uri.parse("content://media/external/video/media/9")
+        SessionRepository.put(
+            ShareSession(
+                id = "c", source = MediaIdentity(uriC, 42, "external", "video/mp4"),
+                kind = CaptureKind.SCREEN_RECORDING, startedAt = fakeNow,
+            ),
+            SessionStage.DELETED_VERIFIED,
+        )
+        assertNull("terminal-only uri must not resolve", SessionRepository.findByUri(uriC.toString()))
+        assertNull("unknown uri must not resolve", SessionRepository.findByUri("content://media/external/images/media/9999"))
+    }
 }
