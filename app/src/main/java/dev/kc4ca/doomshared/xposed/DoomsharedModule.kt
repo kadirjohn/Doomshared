@@ -124,11 +124,52 @@ class DoomsharedModule : XposedModule() {
 
     object ResolverLaunchObserverHooker : Hooker {
         override fun intercept(chain: Chain): Any? {
+            val rewritten = runCatching { prepareRewrite(chain) }.getOrNull()
+            if (rewritten != null) {
+                val args = chain.args.toTypedArray()
+                args[0] = rewritten
+                val result = chain.proceed(args)
+                runCatching { observe(chain) }
+                return result
+            }
+            // No rewrite (out of scope / copy unavailable / any error):
+            // observe-and-proceed with the ORIGINAL arguments, untouched.
             val result = chain.proceed()
             runCatching { observe(chain) }.onFailure {
                 DoomsharedModule.instance?.log(LOG_ERROR, LOG_TAG, "target launch observation failed", it)
             }
             return result
+        }
+
+        /**
+         * Redesign B5: attempt the copy swap BEFORE the launch. Returns the
+         * rewritten intent or null (caller keeps the original pristine).
+         */
+        private fun prepareRewrite(chain: Chain): Intent? {
+            val activity = chain.getThisObject() as? Activity ?: return null
+            val chooser = activity.intent ?: return null
+            if (chooser.action != Intent.ACTION_CHOOSER) return null
+            val sessionId = chooser.getStringExtra(Broadcasts.EXTRA_CHOOSER_SESSION) ?: return null
+
+            val targetIntent = chain.getArg(0) as? Intent ?: return null
+            if (targetIntent.action != Intent.ACTION_SEND || targetIntent.hasExtra("edit_source")) return null
+            val (uri, mime) = unwrap(targetIntent) ?: return null
+            if (!mime.startsWith("image/")) return null // recordings out of B scope
+            val targetPkg = targetIntent.component?.packageName
+                ?: targetIntent.`package` ?: return null
+
+            val claim = ShareEventForwarder.claimCopy(activity, sessionId, uri.toString(), targetPkg)
+            if (claim !is CopyClaim.Served) return null
+
+            val rewritten = rewriteForCopy(targetIntent, claim)
+            if (rewritten != null) {
+                servedCache[sessionId] = true
+                DoomsharedModule.instance?.log(
+                    LOG_INFO, LOG_TAG,
+                    "stream swapped to copy for $sessionId → $targetPkg (${claim.mode})",
+                )
+            }
+            return rewritten
         }
 
         private fun observe(chain: Chain) {
@@ -140,8 +181,16 @@ class DoomsharedModule : XposedModule() {
             val targetIntent = chain.getArg(0) as? Intent ?: return
             if (targetIntent.action != Intent.ACTION_SEND || targetIntent.hasExtra("edit_source")) return
             val (uri) = unwrap(targetIntent) ?: return
-            ShareEventForwarder.forwardTargetOpened(activity, sessionId, uri.toString())
+
+            // Report with the ORIGINAL source uri (acceptTargetOpened
+            // matches on it) + whether the swap served our copy (B5/B6).
+            val served = servedCache[sessionId] == true
+            ShareEventForwarder.forwardTargetOpened(activity, sessionId, uri.toString(), served)
+            servedCache.remove(sessionId)
         }
+
+        /** Last swap outcome per session, set by prepareRewrite. */
+        private val servedCache = HashMap<String, Boolean>()
     }
 
     companion object {

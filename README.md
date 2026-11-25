@@ -4,7 +4,7 @@ Android'de ekran görüntüsü veya ekran kaydı paylaşıldıktan sonra cihazda
 
 **Mimari:** Kotlin uygulaması + Vector/LSPosed modülü (libxposed API 101)
 **Hedef cihazlar:** Xiaomi 15 Ultra (Neoteric OS / Android 17) + Pixel 9
-**Durum:** v0.3.0 — Material 3 Expressive ayar ekranı; gözlemci mimari, sürekli morph balonu, otomatik mod
+**Durum:** v0.4.0 — gerçek paylaşım kopyası (ekran görüntüleri); Material 3 Expressive ayar ekranı; gözlemci mimari, sürekli morph balonu, otomatik mod
 
 ## Ne yapıyor
 

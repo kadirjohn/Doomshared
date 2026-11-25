@@ -18,11 +18,15 @@ import java.security.MessageDigest
  * gallery source can be permanently deleted. Copy failure ⇒ plain share flow,
  * source preserved — never a broken share.
  *
- * Directory layout: cacheDir/share/<sessionId>.<ext|mp4>
+ * Directory layout (redesign B3): cacheDir/share/<sessionId>/<DISPLAY_NAME> —
+ * the target app sees the real capture name ("Screenshot_….png"), not a UUID.
  */
 class ShareCopyManager(private val context: Context) {
 
     val shareDir: File get() = File(context.cacheDir, "share").apply { mkdirs() }
+
+    /** Per-session copy directory (B3): cacheDir/share/<sessionId>. */
+    fun sessionDir(sessionId: String): File = File(shareDir, sessionId).apply { mkdirs() }
 
     data class CopyResult(
         val file: File,
@@ -34,16 +38,42 @@ class ShareCopyManager(private val context: Context) {
     )
 
     /**
+     * The MediaStore display name of the source capture (B3). Falls back to
+     * a synthetic name when the column is unreadable — a share must never
+     * break over cosmetics.
+     */
+    fun displayName(source: MediaIdentity): String = runCatching {
+        context.contentResolver.query(
+            source.uri, arrayOf(android.provider.MediaStore.MediaColumns.DISPLAY_NAME),
+            null, null, null,
+        )?.use { c ->
+            if (c.moveToFirst()) c.getString(0) ?: fallbackName(source) else fallbackName(source)
+        } ?: fallbackName(source)
+    }.getOrDefault(fallbackName(source))
+
+    private fun fallbackName(source: MediaIdentity): String {
+        val ext = when {
+            source.mimeType == "image/png" -> "png"
+            source.mimeType.startsWith("image/") -> "jpg"
+            source.mimeType == "video/mp4" -> "mp4"
+            else -> "bin"
+        }
+        return "Doomshared.${ext}"
+    }
+
+    /** Sanitize for a single path segment (no separators, no ".."). */
+    private fun safeName(raw: String): String {
+        val cleaned = raw.replace('/', '_').replace('\\', '_').trim()
+        return if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") "Doomshared" else cleaned
+    }
+
+    /**
      * Copy source into app-private storage. Returns null on ANY failure
      * (unreadable, no space, IO) — caller falls back to sharing the original.
      */
     fun prepare(sessionId: String, source: MediaIdentity): CopyResult? {
-        val ext = when {
-            source.mimeType.startsWith("image/") -> if (source.mimeType == "image/png") "png" else "jpg"
-            source.mimeType == "video/mp4" -> "mp4"
-            else -> "bin"
-        }
-        val target = File(shareDir, "$sessionId.$ext")
+        val dir = sessionDir(sessionId)
+        val target = File(dir, safeName(displayName(source)))
 
         return try {
             val pfd: ParcelFileDescriptor = context.contentResolver.openFileDescriptor(
@@ -116,16 +146,23 @@ class ShareCopyManager(private val context: Context) {
 
     /** Schedule cleanup of a copy once the receiver no longer needs it. */
     fun scheduleCleanup(sessionId: String, keepMs: Long) {
-        CleanupScheduler.scheduleCopyCleanup(context, sessionId, keepMs)
+        CleanupScheduler.scheduleCopyCleanup(context, sessionId, keepMs, copyUriFor(sessionId)?.toString())
     }
 
     /**
      * Whether a finished copy for this session exists on disk (used as the
      * auto-delete precondition: deleting the source while the receiver may
      * still stream the original uri would break the share).
+     * Directory layout (B3): cacheDir/share/<sessionId>/<name>.
      */
     fun copyExists(sessionId: String): Boolean =
-        shareDir.listFiles()?.any { it.isFile && it.name.startsWith("$sessionId.") } == true
+        File(shareDir, sessionId).listFiles()?.any { it.isFile } == true
+
+    /** The served copy URI for a session, if prepared (B4). */
+    fun copyUriFor(sessionId: String): Uri? {
+        val f = File(shareDir, sessionId).listFiles()?.firstOrNull { it.isFile } ?: return null
+        return runCatching { FileProviderUri.forFile(context, f) }.getOrNull()
+    }
 
     private class FileTooLarge : Exception("copy exceeds MAX_COPY_BYTES")
     private class LowSpace : Exception("low free space after copy")

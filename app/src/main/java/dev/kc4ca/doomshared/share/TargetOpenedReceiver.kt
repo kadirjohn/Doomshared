@@ -7,6 +7,8 @@ import android.os.Process
 import android.os.UserHandle
 import android.util.Log
 import dev.kc4ca.doomshared.bubble.BubbleController
+import dev.kc4ca.doomshared.cleanup.CleanupScheduler
+import dev.kc4ca.doomshared.copy.ShareCopyManager
 import dev.kc4ca.doomshared.delete.DeletionCoordinator
 import dev.kc4ca.doomshared.notify.ResultNotifier
 import dev.kc4ca.doomshared.session.CaptureKind
@@ -38,18 +40,31 @@ class TargetOpenedReceiver : BroadcastReceiver() {
         Log.i(TAG, "target opened for $sessionId")
 
         val prefs = Prefs.get(context)
+
+        // B6: when the resolver claimed OUR copy (copyServed), the receiver
+        // reads our FileProvider URI — re-arm cleanup from THIS moment for
+        // the full copyKeepMs window (the receiver may stream for a while).
+        if (intent.getBooleanExtra(Broadcasts.EXTRA_COPY_SERVED, false)) {
+            SessionRepository.markCopyServed(sessionId)
+            CleanupScheduler.scheduleCopyCleanup(
+                context, sessionId, prefs.copyKeepMs,
+                ShareCopyManager(context).copyUriFor(sessionId)?.toString(),
+            )
+        }
+
         when {
             // Manual mode: the confirm bubble takes it from here.
             prefs.bubbleManualMode -> BubbleController.show(context, sessionId)
 
-            // Auto mode (Phase 5): delete without prompt per media kind when
-            // the user opted in AND the temp copy is ready (the receiver may
-            // still be streaming the ORIGINAL uri; deleting before the copy
-            // lands breaks the share — TEST-PLANI late-read row).
-            copyReady(context, accepted.session.id) &&
+            // Auto mode — screenshots (B1 scope): delete without prompt only
+            // when the receiver holds OUR copy (copyServed). No claim → the
+            // target still streams the ORIGINAL uri → keep the source.
+            accepted.copyServed &&
                 accepted.session.kind == CaptureKind.SCREENSHOT &&
                 prefs.autoScreenshots -> autoDelete(context, sessionId)
 
+            // Auto mode — recordings: out of scope for the copy swap (B1);
+            // keeps the disk-copy gate from before.
             copyReady(context, accepted.session.id) &&
                 accepted.session.kind == CaptureKind.SCREEN_RECORDING &&
                 prefs.autoRecordings -> autoDelete(context, sessionId)

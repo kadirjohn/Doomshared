@@ -23,6 +23,14 @@ object SessionRepository {
     data class Entry(
         val session: ShareSession,
         val stage: SessionStage,
+        /**
+         * True once the resolver claimed our copy URI for the target app
+         * (redesign B4/B6). NOT a stage: claiming does not move the session
+         * along, it just records that the receiver holds our FileProvider URI,
+         * so cleanup timing (copyKeepMs) and the screenshot auto-delete gate
+         * key off it.
+         */
+        val copyServed: Boolean = false,
     )
 
     private val sessions = ConcurrentHashMap<String, Entry>()
@@ -64,6 +72,20 @@ object SessionRepository {
 
         val opened = entry.copy(stage = SessionStage.TARGET_OPEN)
         return if (sessions.replace(sessionId, entry, opened)) opened else null
+    }
+
+    /**
+     * Atomically mark the session's copy as served (B4: idempotent claim).
+     * Returns true when THIS call set the flag; repeat calls return true
+     * while the session exists and had already been served.
+     */
+    fun markCopyServed(sessionId: String): Boolean {
+        var served = false
+        sessions.computeIfPresent(sessionId) { _, entry ->
+            served = true
+            if (entry.copyServed) entry else entry.copy(copyServed = true)
+        }
+        return served
     }
 
     /** Advance stage with a one-way guard: terminal stages never change. */

@@ -23,4 +23,7 @@ object Broadcasts {
     const val EXTRA_MIME = "mime_type"
     const val EXTRA_KIND = "capture_kind"          // "screenshot" | "recording"
     const val EXTRA_HOOK_TARGET = "hook_target"     // systemui | intentresolver
+
+    /** Redesign B5: set on the target-opened signal when the copy was served. */
+    const val EXTRA_COPY_SERVED = "copy_served"
 }

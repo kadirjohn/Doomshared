@@ -47,6 +47,15 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- Copy gate (redesign B4): the IntentResolver module claims OUR
+             verified copy URI at target-launch time. Authentication happens
+             inside call() via Binder.getCallingUid — hence exported with NO
+             read/write permission declared. -->
+        <provider
+            android:name=".copy.CopyGateProvider"
+            android:authorities="dev.kc4ca.doomshared.copygate"
+            android:exported="true" />
+
         <activity
             android:name=".settings.SettingsActivity"
             android:exported="true">

@@ -27,11 +27,12 @@ internal object ShareEventForwarder {
         return sessionId
     }
 
-    fun forwardTargetOpened(ctx: Context, sessionId: String, uri: String) {
+    fun forwardTargetOpened(ctx: Context, sessionId: String, uri: String, copyServed: Boolean = false) {
         val event = Intent(Broadcasts.ACTION_TARGET_OPENED).apply {
             setClassName(APP_PKG, "$APP_PKG.share.TargetOpenedReceiver")
             putExtra(Broadcasts.EXTRA_SESSION_ID, sessionId)
             putExtra(Broadcasts.EXTRA_SOURCE_URI, uri)
+            putExtra(Broadcasts.EXTRA_COPY_SERVED, copyServed)
             addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
         }
         val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true)
@@ -42,5 +43,39 @@ internal object ShareEventForwarder {
         }.onFailure {
             DoomsharedModule.instance?.log(6, TAG, "target-opened delivery failed", it)
         }
+    }
+
+    /**
+     * Redesign B5: claim the app's verified copy for the target package via
+     * the CopyGateProvider. Never throws — the hook falls back to the
+     * ORIGINAL stream on any failure (a share must not break).
+     */
+    fun claimCopy(
+        ctx: Context,
+        sessionId: String,
+        sourceUri: String,
+        targetPackage: String,
+    ): CopyClaim {
+        val result = runCatching {
+            val extras = android.os.Bundle().apply {
+                putString("session_id", sessionId)
+                putString("source_uri", sourceUri)
+                putString("target_package", targetPackage)
+            }
+            ctx.contentResolver.call(
+                android.net.Uri.parse("content://dev.kc4ca.doomshared.copygate"),
+                "claim_copy", null, extras,
+            )
+        }.getOrNull()
+
+        val copyUri = result?.getString("copy_uri") ?: return CopyClaim.NotAvailable
+        val mime = result.getString("mime") ?: "image/png"
+        // B0 measured route; the single-device default is the explicit grant
+        // produced by the gate + flags retained (mode FLAGS) — see CopySwap.
+        return CopyClaim.Served(
+            uri = android.net.Uri.parse(copyUri),
+            mime = mime,
+            mode = CopySwapMode.FLAGS,
+        )
     }
 }
