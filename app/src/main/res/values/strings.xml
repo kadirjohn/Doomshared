@@ -62,6 +62,10 @@
     <string name="settings_auto_dialog_cancel">Vazgeç</string>
     <string name="settings_auto_dialog_enable">Aç</string>
 
+    <!-- First-run checks (owner request) -->
+    <string name="root_missing_title">Root erişimi bulunamadı</string>
+    <string name="root_missing_text">Modül Vector/LSPosed tarafında aktif. SystemUI restart için KernelSU/Magisk root erişimi gerekiyor; su istemini onayla ya da restart düğmesini daha sonra kullan.</string>
+
     <!-- İzinler (A9) -->
     <string name="settings_perm_section">İzinler</string>
     <string name="settings_perm_all_ok">Tüm izinler verildi · 3/3</string>

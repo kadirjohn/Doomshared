@@ -83,9 +83,15 @@ class ShareFlowActivity : Activity() {
      *    swap path is out of scope this round; the copy remains the auto
      *    readiness gate only)
      */
-    private fun copyRequired(prefs: Prefs, kind: CaptureKind): Boolean = when (kind) {
-        CaptureKind.SCREENSHOT -> true
-        CaptureKind.SCREEN_RECORDING -> !prefs.bubbleManualMode && prefs.autoRecordings
+    private fun copyRequired(prefs: Prefs, kind: CaptureKind): Boolean {
+        // "Kapalı" (copyKeepMs == 0): no temp copy at all. Manual long-press
+        // deletes immediately exactly as the owner wants; auto mode's
+        // copyServed gate naturally stays off without a copy.
+        if (prefs.copyKeepMs <= 0) return false
+        return when (kind) {
+            CaptureKind.SCREENSHOT -> true
+            CaptureKind.SCREEN_RECORDING -> !prefs.bubbleManualMode && prefs.autoRecordings
+        }
     }
 
     private fun prepareCopyAsync(session: ShareSession) {

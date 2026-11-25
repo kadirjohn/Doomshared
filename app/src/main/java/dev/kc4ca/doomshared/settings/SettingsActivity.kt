@@ -67,6 +67,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -108,6 +109,20 @@ class SettingsActivity : ComponentActivity() {
     }
 
     /**
+     * First-run LSPosed check (owner request): whether the environment can
+     * actually host the module. Cheap peek — `su -c id` returning uid 0
+     * means KernelSU/Magisk + a shell path for our SystemUI restart.
+     */
+    fun hasRootAccess(): Boolean = runCatching {
+        val p = ProcessBuilder("su", "0", "id")
+            .redirectErrorStream(true)
+            .start()
+        val out = p.inputStream.bufferedReader().readText()
+        p.waitFor()
+        out.contains("uid=0")
+    }.getOrDefault(false)
+
+    /**
      * Capture-share copy + MediaStore row verification need READ_MEDIA_IMAGES
      * + READ_MEDIA_VIDEO at runtime. Without them every session degrades to
      * plain-share (source kept — safe, but the product does nothing).
@@ -130,8 +145,13 @@ class SettingsActivity : ComponentActivity() {
     }
 }
 
-/** The four copy-keep options (redesign A6). */
-val COPY_KEEP_OPTIONS = longArrayOf(30_000, 60_000, 300_000, 900_000)
+/** The copy-keep options (redesign A6 + owner request): 0 = no copy at all
+ *  ("Kapalı" — manual long-press deletes immediately, as before; auto
+ *  mode needs the served copy so it stays off with Kapalı). */
+val COPY_KEEP_OPTIONS = longArrayOf(0, 30_000, 60_000, 300_000, 900_000)
+
+/** One-shot flags for the first-run checks (per process). */
+private var firstRunShown = false
 
 /** How recent a module event proves the hook is live (A2): the ping is
  *  sent at every SystemUI/resolver injection — in practice after each
@@ -309,21 +329,11 @@ fun SettingsScreen() {
                     step = 1_000f,
                     format = SliderFormats.SECONDS,
                     isGroupFirst = false,
-                    isGroupLast = false,
+                    isGroupLast = true,
                 ) { v ->
                     bubbleTimeout = v
                     prefs.bubbleTimeoutMs = v.toLong()
                 }
-                SegmentedItem(
-                    icon = Icons.Rounded.HourglassTop,
-                    title = stringResource(R.string.settings_copy_keep),
-                    options = COPY_KEEP_OPTIONS,
-                    selectedMs = copyKeepMs,
-                    onSelect = { ms ->
-                        copyKeepMs = ms
-                        prefs.copyKeepMs = ms
-                    },
-                )
             }
 
             Section(stringResource(R.string.settings_size_section)) {
@@ -390,7 +400,19 @@ fun SettingsScreen() {
                         }
                     },
                     isGroupFirst = false,
-                    isGroupLast = true,
+                    isGroupLast = false,
+                )
+                // Owner request: copy-keep lives UNDER auto mode where it
+                // belongs mentally — it is the receiver's safety window.
+                SegmentedItem(
+                    icon = Icons.Rounded.HourglassTop,
+                    title = stringResource(R.string.settings_copy_keep),
+                    options = COPY_KEEP_OPTIONS,
+                    selectedMs = copyKeepMs,
+                    onSelect = { ms ->
+                        copyKeepMs = ms
+                        prefs.copyKeepMs = ms
+                    },
                 )
             }
 
@@ -398,6 +420,48 @@ fun SettingsScreen() {
 
             Spacer(Modifier.size(24.dp))
         }
+    }
+
+    // First-run onboarding (owner request): check LSPosed (module live?)
+    // on first launch; once the hook is live, check ROOT access before the
+    // user ever needs the restart button — a missing root shows a one-tap
+    // notice instead of a silent failure later.
+    var showOnboarding by remember { mutableStateOf(false) }
+    var rootMissing by remember { mutableStateOf(false) }
+    LaunchedEffect(uiVersion) {
+        val prefsNow = Prefs.get(ctx)
+        if (!firstRunShown && !prefsNow.hookActive) {
+            firstRunShown = true
+            showOnboarding = true // LSPosed kontrolü: modül henüz canlı değil
+        } else if (!firstRunShown && prefsNow.hookActive) {
+            firstRunShown = true
+            if (!(ctx as? SettingsActivity)?.hasRootAccess()!!) rootMissing = true
+        }
+    }
+
+    if (showOnboarding) {
+        AlertDialog(
+            onDismissRequest = { showOnboarding = false },
+            title = { Text(stringResource(R.string.status_pending_title)) },
+            text = { Text(stringResource(R.string.status_pending_text)) },
+            confirmButton = {
+                TextButton(onClick = { showOnboarding = false }) {
+                    Text(stringResource(R.string.settings_auto_dialog_cancel))
+                }
+            },
+        )
+    }
+    if (rootMissing) {
+        AlertDialog(
+            onDismissRequest = { rootMissing = false },
+            title = { Text(stringResource(R.string.root_missing_title)) },
+            text = { Text(stringResource(R.string.root_missing_text)) },
+            confirmButton = {
+                TextButton(onClick = { rootMissing = false }) {
+                    Text(stringResource(R.string.settings_auto_dialog_cancel))
+                }
+            },
+        )
     }
 
     if (pendingAutoShot) {
@@ -737,6 +801,7 @@ fun SegmentedItem(
 }
 
 fun copyKeepLabel(ms: Long): String = when {
+    ms <= 0 -> "Kapalı"
     ms >= 60_000 -> "${ms / 60_000} dk"
     else -> "${ms / 1000} sn"
 }
