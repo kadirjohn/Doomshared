@@ -186,14 +186,15 @@ class HoldPanelViewTest {
         val h = view.height
         val bmp = render(view)
 
-        // Hollow check with the corrected SVG (X centered on (12,12)):
-        // probe (gx=5, gy=0) — 3.5 grid clear of the X arm line, well inside
-        // the shell's right wall; must be SURFACE, not icon-white.
+        // Hollow check: the X now sits at the shell-BODY center (grid
+        // x≈14.4, the rounded part spans 7.1..22 — overall bbox center 12
+        // read as visibly left-shifted). Probe (gx=6, gy=0): 2.4 grid right
+        // of the X crossing, inside the shell wall — must be SURFACE.
         val pxPerGrid = minOf(33f * 3, 0.8f * kotlin.math.min(w, h)) / 24f
         val cx = w / 2f
         val cy = h / 2f
         val px = bmp.getPixel(
-            (cx + 5.0f * pxPerGrid).toInt(),
+            (cx + 6.0f * pxPerGrid).toInt(),
             cy.toInt(),
         )
         val dWhite = colorDistance(px, 0xFFEEF0F5.toInt())
@@ -203,11 +204,11 @@ class HoldPanelViewTest {
             dWhite > 60,
         )
 
-        // Counter-proof: the X crossing (icon center) IS icon paint — the
-        // icon is drawn at all (with the old off-center X it was not).
-        val centerPx = bmp.getPixel(cx.toInt(), cy.toInt())
+        // Counter-proof: the X crossing (shell-body center, +2.4 grid) IS
+        // icon paint — the icon is drawn and centered where it should be.
+        val centerPx = bmp.getPixel((cx + 2.4f * pxPerGrid).toInt(), cy.toInt())
         val dCenter = colorDistance(centerPx, 0xFFEEF0F5.toInt())
-        assertTrue("icon X must be drawn at center", dCenter < 120)
+        assertTrue("icon X must be drawn at its crossing", dCenter < 120)
     }
 
     /** Weighted RGB distance between two opaque colors (0 = identical). */

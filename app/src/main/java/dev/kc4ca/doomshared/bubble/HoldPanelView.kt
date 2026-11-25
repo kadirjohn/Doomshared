@@ -460,7 +460,9 @@ class HoldPanelView(
             "M9.2 4.8h10.1A2.7 2.7 0 0 1 22 7.5v9a2.7 2.7 0 0 1-2.7 2.7H9.2" +
                 "a2.7 2.7 0 0 1-2.06-.95L2.4 12.9a1.35 1.35 0 0 1 0-1.8" +
                 "l4.74-5.35A2.7 2.7 0 0 1 9.2 4.8Z" +
-                // X centered on (12,12): symmetric arms in a 6x6 box.
-                " M9 9l6 6m0-6-6 6"
+                // X centered on the shell's BODY (the rounded part spans
+                // x 7.1..22 → visual center ≈14.4), not the overall bbox
+                // center (12) — at 12 the X read as shifted left.
+                " M11.4 9l6 6m0-6-6 6"
     }
 }
