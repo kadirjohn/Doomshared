@@ -54,7 +54,7 @@ object DebugLog {
         // happened during the window (no duplicated first dump).
         firstDumpMarker = logcatTimeMarker()
         Thread {
-            tailLogcat(file)
+            tailLogcat(file, summaryFor = sessionId)
         }.apply { isDaemon = true }.start()
 
         // Crash capture for the app process lands in the same file.
@@ -62,6 +62,26 @@ object DebugLog {
 
         scheduleEnd(windowMs)
         Log.i(TAG, "debug session started: ${file.name}")
+    }
+
+    /**
+     * Session summary header, prepended to the log body so every capture is
+     * legible at a glance (owner reads these from settings): what the last
+     * memory-resident session state was. Read AFTER the first dump's tail
+     * window so it reflects the session's outcome where possible.
+     */
+    private fun writeSummary(file: File, sessionId: String) {
+        runCatching {
+            val stage = dev.kc4ca.doomshared.session.SessionRepository.get(sessionId)?.stage
+            val line = "=== SESSION SUMMARY ===\n" +
+                "session: $sessionId\n" +
+                "final stage: ${stage ?: "unknown (process may have restarted)"}\n" +
+                "captured: ${Date()}\n" +
+                "========================\n\n"
+            // Prepend: existing content follows the summary.
+            val body = if (file.exists()) file.readText() else ""
+            file.writeText(line + body)
+        }
     }
 
     /** Timestamp marker in logcat's own -T format (MM-dd HH:mm:ss.SSS). */
@@ -74,6 +94,7 @@ object DebugLog {
         file: File,
         appendMarker: Boolean = false,
         sinceMarker: String? = null,
+        summaryFor: String? = null,
     ) {
         if (appendMarker) file.appendText("\n--- window end dump ---\n")
         runCatching {
@@ -101,6 +122,11 @@ object DebugLog {
             runCatching { file.appendText("logcat tail failed: ${it.message}\n") }
             Log.w(TAG, "logcat tail failed: ${it.message}")
         }
+        // Session summary goes in LAST (after the tail lands) and PREPENDS
+        // itself, so it sits at the very top of the file where the owner
+        // reads. Only the FIRST dump writes it — window-end dumps skip it
+        // (summaryFor is null there).
+        if (summaryFor != null) writeSummary(file, summaryFor)
     }
 
     private fun scheduleEnd(windowMs: Long) {
