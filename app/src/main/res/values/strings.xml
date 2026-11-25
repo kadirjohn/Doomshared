@@ -29,6 +29,7 @@
     <!-- Durum kartı (A2) -->
     <string name="status_pending_label">Beklemede</string>
     <string name="status_pending_title">Hook henüz bağlanmadı</string>
+    <string name="status_heartbeat_age">Modül son sinyalini %1$s önce verdi</string>
     <string name="status_pending_text">Vector\'da aşağıdaki iki uygulamayı modül kapsamına ekle, sonra SystemUI\'yi yeniden başlat.</string>
     <string name="status_active_label">Aktif</string>
     <string name="status_active_title">Hook çalışıyor</string>

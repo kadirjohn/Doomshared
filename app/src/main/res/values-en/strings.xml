@@ -29,6 +29,7 @@
     <!-- Status card -->
     <string name="status_pending_label">Pending</string>
     <string name="status_pending_title">Hook not connected yet</string>
+    <string name="status_heartbeat_age">Module last signaled %1$s ago</string>
     <string name="status_pending_text">Add the two apps below to the module scope in Vector, then restart SystemUI.</string>
     <string name="status_active_label">Active</string>
     <string name="status_active_title">Hook is running</string>

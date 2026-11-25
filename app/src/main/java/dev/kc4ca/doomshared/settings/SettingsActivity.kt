@@ -167,6 +167,20 @@ fun snapCopyKeep(ms: Long): Long =
 /** Value formats on slider rows. */
 enum class SliderFormats { MS, SECONDS, PERCENT }
 
+/** Heartbeat age as a compact human string (for the revocation-test line). */
+fun formatHeartbeatAge(ms: Long): String {
+    val minutes = ms / 60_000
+    return when {
+        minutes < 1 -> "<1 dk"
+        minutes < 60 -> "$minutes dk"
+        else -> {
+            val h = minutes / 60
+            val m = minutes % 60
+            if (m == 0L) "$h sa" else "$h sa $m dk"
+        }
+    }
+}
+
 fun formatSlider(ctx: android.content.Context, value: Float, format: SliderFormats): String = when (format) {
     SliderFormats.MS -> ctx.getString(dev.kc4ca.doomshared.R.string.unit_ms, value.toInt())
     SliderFormats.SECONDS -> {
@@ -226,6 +240,15 @@ fun SettingsScreen() {
             System.currentTimeMillis() - prefs.lastHookHeartbeat < HOOK_LIVE_WINDOW_MS
     }
 
+    // Owner's planned LSPosed-revocation test: how long ago the module last
+    // proved itself alive. While hooked, this barely moves; after the owner
+    // pulls Vector's permission, it visibly climbs minute by minute — the
+    // card becomes a live countdown instead of a 24h-delayed flip to red.
+    val heartbeatAgeMs = remember(uiVersion) {
+        if (prefs.lastHookHeartbeat == 0L) -1L
+        else System.currentTimeMillis() - prefs.lastHookHeartbeat
+    }
+
     fun showSnack(msg: String) {
         scope.launch { snackbar.showSnackbar(msg) }
     }
@@ -281,6 +304,7 @@ fun SettingsScreen() {
 
             HookStatusCard(
                 active = hookActive,
+                heartbeatAgeMs = heartbeatAgeMs,
                 busy = restartBusy,
                 onRestart = { restart() },
             )
@@ -491,7 +515,12 @@ fun SettingsScreen() {
 // ------------------------------------------------------------ A2: status card
 
 @Composable
-fun HookStatusCard(active: Boolean, busy: Boolean, onRestart: () -> Unit) {
+fun HookStatusCard(
+    active: Boolean,
+    heartbeatAgeMs: Long = -1L,
+    busy: Boolean,
+    onRestart: () -> Unit,
+) {
     // Owner request: active = SUCCESS GREEN (not the monet primary), pending
     // = alert red — tuned pairs for BOTH light and dark adaptive themes
     // (M3-style container tones; light uses muted sage不通, dark uses deep
@@ -588,6 +617,16 @@ fun HookStatusCard(active: Boolean, busy: Boolean, onRestart: () -> Unit) {
                     Text(stringResource(R.string.settings_restart_systemui))
                 }
             } else {
+                // Heartbeat age line (owner's revocation test): tiny, muted —
+                // just enough to SEE the module's last proof of life age in
+                // real time while permission is being pulled in Vector.
+                if (heartbeatAgeMs >= 0) {
+                    Text(
+                        stringResource(R.string.status_heartbeat_age, formatHeartbeatAge(heartbeatAgeMs)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 FilledTonalButton(onClick = onRestart, enabled = !busy) {
                     Text(stringResource(R.string.settings_restart_systemui))
                 }
