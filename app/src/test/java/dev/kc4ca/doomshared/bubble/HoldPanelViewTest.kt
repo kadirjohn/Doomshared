@@ -18,98 +18,100 @@ import org.robolectric.shadows.ShadowChoreographer
 import java.time.Duration
 
 /**
- * Geometry + hold-curve tests for the three-shape panel (handoff §3, §1).
- * Rendered via Robolectric NATIVE graphics; assertions are pure math/alpha
- * checks (no visual verification).
+ * Geometry + morph-continuity tests for the panel (owner smooth-morph
+ * request, handoff §1 sizes). Rendered via Robolectric NATIVE graphics;
+ * assertions are pure math/alpha checks (no visual verification).
+ *
+ * mdpi: density = 1, dp → px 1:1. Window = 82+24 = 106 × (54+48) = 102.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "mdpi", application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HoldPanelViewTest {
 
-    // mdpi: density = 1, so dp metrics map 1:1 to px.
-    private val density get() = 1f
-
     @Test
-    fun `free shape draws a full circle centered in a square window`() {
-        val view = panel(shape = PanelShape.FREE)
-
-        // Window square: circle (54dp) + 2x24dp glow padding.
-        assertEquals(102, view.width)
-        assertEquals(102, view.height)
-
-        val bmp = render(view)
-        // Window corners: far outside the glow reach, fully transparent.
-        assertTrue(Color.alpha(bmp.getPixel(2, 2)) < 40)
-        // Interior of the silhouette, 4dp inside the circle edge on all four
-        // axes (center 51,51, radius 27): round, not a pill.
-        assertTrue(Color.alpha(bmp.getPixel(51, 51)) > 200)
-        assertTrue(Color.alpha(bmp.getPixel(51, 29)) > 200)   // top
-        assertTrue(Color.alpha(bmp.getPixel(51, 73)) > 200)   // bottom
-        assertTrue(Color.alpha(bmp.getPixel(29, 51)) > 200)   // left
-        assertTrue(Color.alpha(bmp.getPixel(73, 51)) > 200)   // right
-        // Diagonal beyond the circle: empty where an 82dp pill would be solid.
-        assertTrue(Color.alpha(bmp.getPixel(78, 26)) < 80)
-    }
-
-    @Test
-    fun `docked shapes keep straight flush edges and rounded inner ends`() {
-        val right = render(panel(shape = PanelShape.DOCK_RIGHT))
-        val left = render(panel(shape = PanelShape.DOCK_LEFT))
-
-        // Docked window: pill (82dp) + single 24dp glow slit on the inner side.
-        assertEquals(106, right.width)
-        assertEquals(102, right.height)
+    fun `morph 0 draws the docked half-pill with a flat flush edge`() {
+        val bmp = render(panel(morphT = 0f, basisLeft = false))
 
         // DOCK_RIGHT: right side flat against edge → solid pixels at the
-        // right edge; top-left corner rounded.   Circle center (51,51) r27.
-        assertTrue(Color.alpha(right.getPixel(104, 26)) > 225)
-        assertTrue(Color.alpha(right.getPixel(104, 51)) > 225)
-        assertTrue(Color.alpha(right.getPixel(26, 26)) < 80)
-        assertTrue(Color.alpha(right.getPixel(26, 51)) > 225)
-
-        // DOCK_LEFT mirrors: left side solid flush, inner (right) end a
-        // semicircle centered (55,51) r27.
-        assertTrue(Color.alpha(left.getPixel(1, 26)) > 225)
-        assertTrue(Color.alpha(left.getPixel(1, 51)) > 225)
-        assertTrue(Color.alpha(left.getPixel(79, 26)) < 80)
-        assertTrue(Color.alpha(left.getPixel(79, 51)) > 225)
+        // right edge, rounded small radius top-left corner.
+        assertTrue(Color.alpha(bmp.getPixel(104, 26)) > 225)
+        assertTrue(Color.alpha(bmp.getPixel(104, 51)) > 225)
+        assertTrue(Color.alpha(bmp.getPixel(26, 26)) < 80)
+        assertTrue(Color.alpha(bmp.getPixel(26, 51)) > 225)
     }
 
     @Test
-    fun `setShapeForPosition maps physical position to shape`() {
-        val view = panel(shape = PanelShape.DOCK_RIGHT)
-        view.setShapeForPosition(free = true, dockLeft = false)
-        assertEquals(PanelShape.FREE, view.shape)
-        view.setShapeForPosition(free = false, dockLeft = true)
-        assertEquals(PanelShape.DOCK_LEFT, view.shape)
-        view.setShapeForPosition(free = false, dockLeft = false)
-        assertEquals(PanelShape.DOCK_RIGHT, view.shape)
-        assertTrue(view.isFree == (view.shape == PanelShape.FREE))
+    fun `morph 1 draws the full circle centered in the window`() {
+        val view = panel(morphT = 1f, basisLeft = false)
+        val bmp = render(view)
+
+        // t=1: side = buttonHeight = 54 → centered square 26..80; circle
+        // center (53,51) r27.
+        assertTrue(Color.alpha(bmp.getPixel(2, 2)) < 40)         // corner empty
+        assertTrue(Color.alpha(bmp.getPixel(53, 51)) > 200)
+        assertTrue(Color.alpha(bmp.getPixel(53 - 4, 51)) > 200)  // left inside
+        assertTrue(Color.alpha(bmp.getPixel(53 + 4, 51)) > 200)  // right inside
+        assertTrue(Color.alpha(bmp.getPixel(53, 51 - 23)) > 200) // top inside
+        assertTrue(Color.alpha(bmp.getPixel(53, 51 + 23)) > 200)
+        // Diagonal beyond the circle: empty where a pill would be solid.
+        assertTrue(Color.alpha(bmp.getPixel(80, 26)) < 80)
     }
 
     @Test
-    fun `free-to-dock switch keeps the silhouette center stable`() {
-        val view = panel(shape = PanelShape.FREE)
-        val centerBefore = view.silhouetteCenterXFor(PanelShape.FREE)
-        val delta = view.silhouetteCenterDelta(PanelShape.DOCK_LEFT)
-        // FREE circle center = window/2 = 51px; DOCK_LEFT local center = 41px
-        // (buttonWidthPx/2 in the narrow no-left-inset window); the window
-        // top-left must move by −(41−51) = +10px so the screen center holds.
-        assertEquals(51f, centerBefore, 0.5f)
-        assertEquals(-10f, delta, 0.5f)
+    fun `morph is continuous from pill to circle`() {
+        val view = panel(morphT = 0f, basisLeft = false)
 
-        view.setShapeForPosition(free = false, dockLeft = true)
-        view.measure(
-            android.view.View.MeasureSpec.UNSPECIFIED,
-            android.view.View.MeasureSpec.UNSPECIFIED,
+        // Continuity: side, radius and left-track move monotonically and the
+        // pill endpooint is the exact original pill (no pop at any step).
+        val side0 = view.silhouetteSideFor(0f)
+        val side1 = view.silhouetteSideFor(1f)
+        assertEquals(82f, side0, 0.01f)
+        assertEquals(54f, side1, 0.01f)
+        // Inner end always a semicircle of the CURRENT side (never exceeds
+        // half the smaller dimension — no corner overlap at any morph step).
+        for (i in 0..20) {
+            val t = i / 20f
+            val r = view.morphRadiusFor(t)
+            assertTrue(r <= kotlin.math.min(side0, side1) / 2f + 0.01f)
+        }
+
+        // step by 0.25: no jump in side or left position larger than the step.
+        var prevSide = side0
+        var prevLeft = view.silhouetteLeftFor(0f, basisLeft = false)
+        for (i in 1..20) {
+            val t = i / 20f
+            val side = view.silhouetteSideFor(t)
+            val left = view.silhouetteLeftFor(t, basisLeft = false)
+            assertTrue(side < prevSide)
+            assertTrue(absDelta(left, prevLeft) <= 82f / 20f + 0.5f)
+            prevSide = side
+            prevLeft = left
+        }
+
+        // Both bases converge to the same centered silhouette at t=1 —
+        // basis flips mid-air cannot move the bubble.
+        assertEquals(
+            view.silhouetteLeftFor(1f, basisLeft = true),
+            view.silhouetteLeftFor(1f, basisLeft = false),
+            0.01f,
         )
-        assertEquals(41f, view.silhouetteCenterXFor(PanelShape.DOCK_LEFT), 0.5f)
+    }
+
+    @Test
+    fun `docked left basis mirror-flush`() {
+        val bmp = render(panel(morphT = 0f, basisLeft = true))
+
+        // DOCK_LEFT: left side solid flush, inner (right) rounded.
+        assertTrue(Color.alpha(bmp.getPixel(1, 26)) > 225)
+        assertTrue(Color.alpha(bmp.getPixel(1, 51)) > 225)
+        assertTrue(Color.alpha(bmp.getPixel(79, 26)) < 80)
+        assertTrue(Color.alpha(bmp.getPixel(79, 51)) > 225)
     }
 
     @Test
     fun `scale setters clamp to the 60-160 percent band`() {
-        val view = panel(shape = PanelShape.DOCK_RIGHT)
+        val view = panel(morphT = 0f, basisLeft = false)
 
         fun remeasure() {
             view.measure(0, 0)
@@ -123,7 +125,7 @@ class HoldPanelViewTest {
 
         view.setPanelScale(HoldPanelView.MIN_SCALE_PERCENT - 20)
         remeasure()
-        // 60% panel: width = (82+24)*0.6 = 63.6 → 64px (clamped; 40 not applied).
+        // 60%: width = (82+24)*0.6 = 63.6 → 64px (clamped; 40 not applied).
         assertEquals(64, view.measuredWidth)
 
         view.setPanelScale(HoldPanelView.DEFAULT_SCALE_PERCENT)
@@ -141,35 +143,32 @@ class HoldPanelViewTest {
     fun `hold warms the surface gradually and an early release restores it`() {
         ShadowChoreographer.setPaused(true)
         ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
-        val view = panel(shape = PanelShape.FREE)
+        val view = panel(morphT = 1f, basisLeft = false)
         val clock = shadowOf(Looper.getMainLooper())
         var confirmations = 0
         view.onHoldConfirmed = { confirmations++ }
-        val neutral = render(view).getPixel(51, 51)
+        val neutral = render(view).getPixel(53, 51)
 
         view.startHold()
         clock.idleFor(Duration.ofMillis(250))
-        val halfway = render(view).getPixel(51, 51)
+        val halfway = render(view).getPixel(53, 51)
         assertTrue(view.holdProgress in 0.4f..0.5f)
         assertTrue(Color.red(halfway) > Color.red(neutral))
 
         view.cancelHold()
         clock.idleFor(Duration.ofMillis(200))
-        assertEquals(neutral, render(view).getPixel(51, 51))
+        assertEquals(neutral, render(view).getPixel(53, 51))
         assertEquals(0, confirmations)
 
         view.startHold()
         clock.idleFor(Duration.ofMillis(550))
-        assertTrue(Color.red(render(view).getPixel(51, 51)) > Color.red(halfway))
+        assertTrue(Color.red(render(view).getPixel(53, 51)) > Color.red(halfway))
         assertEquals(1, confirmations)
     }
 
-    private fun panel(shape: PanelShape) =
+    private fun panel(morphT: Float, basisLeft: Boolean) =
         HoldPanelView(RuntimeEnvironment.getApplication()).apply {
-            setShapeForPosition(
-                free = shape == PanelShape.FREE,
-                dockLeft = shape == PanelShape.DOCK_LEFT,
-            )
+            setMorph(morphT, basisLeft)
             measure(0, 0)
             layout(0, 0, measuredWidth, measuredHeight)
         }
@@ -178,4 +177,6 @@ class HoldPanelViewTest {
         Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also {
             view.draw(Canvas(it))
         }
+
+    private fun absDelta(a: Float, b: Float): Float = if (a > b) a - b else b - a
 }

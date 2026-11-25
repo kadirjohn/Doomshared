@@ -20,8 +20,6 @@ import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.core.graphics.ColorUtils
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -30,14 +28,17 @@ import kotlin.math.sin
  * Draws the delete-confirm bubble and advances the hold animation on
  * display frames.
  *
- * Shape (handoff §3): the physical position picks one of three shapes —
- * free = full circle; docked = half-pill with the flat side flush to the
- * screen edge and the inner end rounded. Shape switches keep the visible
- * bubble center as stable as possible.
+ * Shape (owner request: smooth corner↔circle morph): the panel is a
+ * CONTINUOUS morph `morphT ∈ [0..1]` between the half-pill (t=0, flat side
+ * flush against the screen edge, inner end a perfect semicircle) and the
+ * full circle (t=1, centered). No discrete shape switch, no relayout:
+ * the window is fixed size (button + padding), the silhouette interpolates
+ * its width and corner radii every frame. The inner end keeps radius
+ * min(side/2, height/2) — already a semicircle — so the pill→circle path is
+ * a single lerp: side 82→54dp, flat corners 0→r.
  *
- * Size (handoff §1): dp base metrics scale with display density
- * automatically (`dp()`); on top of that the user can scale the panel
- * (and independently the icon) from settings, 60–160% of the default.
+ * Size (handoff §1): dp base metrics scale with display density; on top of
+ * that the user scales the panel (and independently the icon) 60–160%.
  */
 class HoldPanelView(
     context: Context,
@@ -50,7 +51,6 @@ class HoldPanelView(
     // Base design metrics (dp) — reference sizes from the v3 spec.
     private val baseWidthDp = 82f
     private val baseHeightDp = 54f
-    private val baseIconBoxDp = 33f
 
     /** User scaling, applied on top of density scaling. 1f = auto default. */
     private var panelScale = 1f
@@ -58,76 +58,88 @@ class HoldPanelView(
 
     private val buttonWidthPx get() = dp(baseWidthDp) * panelScale
     private val buttonHeightPx get() = dp(baseHeightDp) * panelScale
-    private val iconBoxPx get() = dp(baseIconBoxDp) * panelScale * iconScale
 
-    // Glow/shadow breathing room around the drawn silhouette.
+    // Glow/shadow breathing room around the drawn silhouette. FIXED window:
+    // every morph state fits in it, so no relayout ever happens mid-drag
+    // (the old per-switch re-measure was the glitch source).
     private val shadowPaddingPx get() = dp(24f) * panelScale
+    private val windowWidthPx get() = buttonWidthPx + shadowPaddingPx
+    private val windowHeightPx get() = buttonHeightPx + 2f * shadowPaddingPx
 
     private val button = RectF()
+    private val borderRect = RectF()
     private val silhouette = Path()
     private val border = Path()
     private val icon = PathParser().parsePathString(BACKSPACE_PATH).toPath().asAndroidPath()
 
     internal val slideDistancePx get() = buttonWidthPx + dp(20f)
 
-    /** True when the shape has a flat edge flush to the left screen edge. */
-    internal val buttonLeftInsetPx: Float
-        get() = when (shape) {
-            PanelShape.DOCK_LEFT -> 0f
-            else -> shadowPaddingPx
-        }
-
-    /** Current shape; FREE panels draw a circle, docked ones a half-pill. */
-    var shape: PanelShape = PanelShape.DOCK_RIGHT
-        private set(value) {
-            if (field == value) return
-            field = value
-            // The window width class differs between FREE (square, margins on
-            // both sides) and docked (glow slit on the inner side only).
-            requestLayout()
-            updateGeometry()
-            invalidate()
-        }
-
-    /** Physical position drives the shape (handoff §3): 0 offset = docked. */
-    fun setShapeForPosition(free: Boolean, dockLeft: Boolean) {
-        shape = when {
-            free -> PanelShape.FREE
-            dockLeft -> PanelShape.DOCK_LEFT
-            else -> PanelShape.DOCK_RIGHT
-        }
-    }
+    /** The full docked pill width in px — also the edge→circle morph distance. */
+    internal val pillWidthPx: Float get() = buttonWidthPx
 
     /**
-     * Silhouette center X in window coordinates for [shape] — analytic, so it
-     * is correct even before a relayout. Shape switches compensate params.x
-     * with [silhouetteCenterDelta] to keep the visible bubble center stable
-     * on screen (handoff §3).
+     * Morphin güncel değeri: 0 = kenara yapışık yarım hap, 1 = ortada tam
+     * daire. Aradaki her değer geçerli bir ara şekil (sürekli).
      */
-    internal fun silhouetteCenterXFor(shape: PanelShape): Float = when (shape) {
-        PanelShape.FREE -> (buttonHeightPx + 2f * shadowPaddingPx) / 2f
-        PanelShape.DOCK_LEFT -> buttonWidthPx / 2f
-        PanelShape.DOCK_RIGHT -> shadowPaddingPx + buttonWidthPx / 2f
+    var morphT = 0f
+        private set
+    var basisLeft = true
+        private set
+
+    /** Coarse bucket of the current morph, keying shadow-mask regeneration. */
+    private var maskBucket = -1
+
+    /**
+     * Set the morph from the physical position (owner's smooth-morph
+     * request): continuously interpolates silhouette + radii and redraws —
+     * cheap (no relayout, no bitmap churn beyond coarse buckets).
+     */
+    fun setMorph(t: Float, basisLeft: Boolean) {
+        val clamped = t.coerceIn(0f, 1f)
+        if (clamped == morphT && basisLeft == this.basisLeft) return
+        morphT = clamped
+        this.basisLeft = basisLeft
+        updateGeometry()
+        maybeRebuildMasks(force = false)
+        invalidate()
     }
 
-    /** Center shift (window coords) the silhouette undergoes switching to [to]. */
-    internal fun silhouetteCenterDelta(to: PanelShape): Float =
-        silhouetteCenterXFor(to) - silhouetteCenterXFor(shape)
+    /** False when currently closer to the circle than to the pill. */
+    val isFree: Boolean get() = morphT > 0.5f
 
-    val isFree: Boolean get() = shape == PanelShape.FREE
+    // ------------------------------------------------- pure geometry math
+    // Exposed internal so tests can assert continuity without rendering.
+
+    /** Silhouette side length at morph [t]: lerp(buttonWidth → buttonHeight). */
+    internal fun silhouetteSideFor(t: Float): Float =
+        buttonHeightPx + (buttonWidthPx - buttonHeightPx) * (1f - t)
+
+    /** Corner radius of the (always semicircular) inner end at morph [t]. */
+    internal fun morphRadiusFor(t: Float): Float =
+        min(buttonHeightPx / 2f, silhouetteSideFor(t) / 2f)
+
+    /**
+     * Silhouette left edge in window coordinates at morph [t]. Both bases
+     * converge to the same centered position at t=1 (that is what makes
+     * basis flips invisible mid-screen) and start flush to their own edge
+     * at t=0.
+     */
+    internal fun silhouetteLeftFor(t: Float, basisLeft: Boolean): Float {
+        val side = silhouetteSideFor(t)
+        val flushLeft = if (basisLeft) 0f else windowWidthPx - buttonWidthPx
+        return (1f - t) * flushLeft + t * ((windowWidthPx - side) / 2f)
+    }
 
     /** User scaling setters (handoff §1): clamp to 0.6–1.6 of the default. */
     fun setPanelScale(percent: Int) {
-        panelScale = (percent.coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT)) / 100f
+        panelScale = percent.coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT) / 100f
         requestLayout()
-        updateGeometry()
+        if (width > 0) updateGeometry() // masks rebuilt by onSizeChanged
         invalidate()
     }
 
     fun setIconScale(percent: Int) {
-        iconScale = (percent.coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT)) / 100f
-        // Icon-only change needs no re-layout beyond a redraw; keep inside
-        // the panel visually by clamping at draw time.
+        iconScale = percent.coerceIn(MIN_SCALE_PERCENT, MAX_SCALE_PERCENT) / 100f
         invalidate()
     }
 
@@ -171,68 +183,57 @@ class HoldPanelView(
     private lateinit var innerGlow: Bitmap
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        // FREE = square window (circle + symmetric glow), DOCKED = glow slit on
-        // the inner side only. All shapes share the same height.
-        val w = when (shape) {
-            PanelShape.FREE -> buttonHeightPx + 2f * shadowPaddingPx
-            else -> buttonWidthPx + shadowPaddingPx
-        }
+        // FIXED window for every morph state (glitch fix): no re-measure
+        // when the shape changes, ever.
         setMeasuredDimension(
-            resolveSize(w.roundToInt(), widthMeasureSpec),
-            resolveSize((buttonHeightPx + 2f * shadowPaddingPx).roundToInt(), heightMeasureSpec),
+            resolveSize(windowWidthPx.roundToInt(), widthMeasureSpec),
+            resolveSize(windowHeightPx.roundToInt(), heightMeasureSpec),
         )
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         updateGeometry()
+        maskBucket = -1
+        rebuildMasks()
     }
 
     private fun updateGeometry() {
         if (width == 0 || height == 0) return
-        if (shape == PanelShape.FREE) {
-            // Square window, silhouette a centered square-ish rect: the circle's
-            // bounding box is the button HEIGHT (54dp), not the 82dp pill width.
-            val side = min(buttonHeightPx, buttonWidthPx)
-            val l = (width - side) / 2f
-            val t = (height - side) / 2f
-            button.set(l, t, l + side, t + side)
-            if (button.isEmpty) return
-            val r = side / 2f
-            silhouette.rewind()
-            silhouette.addCircle(button.centerX(), button.centerY(), r, Path.Direction.CW)
-            border.rewind()
-            border.addCircle(
-                button.centerX(), button.centerY(),
-                (r - borderPaint.strokeWidth / 2f).coerceAtLeast(0f),
-                Path.Direction.CW,
-            )
-            paintShadersAndShadowMasks()
-            return
-        }
-
-        val left = min(buttonLeftInsetPx, width.toFloat())
-        val rightEdge = min(left + buttonWidthPx, width.toFloat())
-        button.set(left, shadowPaddingPx, rightEdge, height - shadowPaddingPx)
+        val t = morphT
+        val side = silhouetteSideFor(t)
+        val left = silhouetteLeftFor(t, basisLeft)
+        val top = (height - buttonHeightPx) / 2f
+        button.set(left, top, left + side, top + buttonHeightPx)
         if (button.isEmpty) return
 
-        val dockLeftNow = shape == PanelShape.DOCK_LEFT
-        val radius = minOf(dp(29f) * panelScale, button.height() / 2f, button.width())
-        // Corner radii: flat (0) on the docked edge, full round on the inner end.
-        val corners = if (dockLeftNow) {
-            floatArrayOf(0f, 0f, radius, radius, radius, radius, 0f, 0f)
+        // Corner radii (order: TL, TR, BR, BL — x,y per corner): flat side
+        // rounds in from 0, inner end stays a full semicircle; t=1 yields a
+        // perfect circle, t=0 the exact original half-pill.
+        val rIn = min(buttonHeightPx / 2f, side / 2f)
+        val rFlat = t * rIn
+        val corners = if (basisLeft) {
+            floatArrayOf(rFlat, rFlat, rIn, rIn, rIn, rIn, rFlat, rFlat)
         } else {
-            floatArrayOf(radius, radius, 0f, 0f, 0f, 0f, radius, radius)
+            floatArrayOf(rIn, rIn, rFlat, rFlat, rFlat, rFlat, rIn, rIn)
         }
         silhouette.rewind()
         silhouette.addRoundRect(button, corners, Path.Direction.CW)
-        buildOpenBorder(radius, dockLeftNow)
 
-        paintShadersAndShadowMasks()
-    }
+        val inset = borderPaint.strokeWidth / 2f
+        borderRect.set(button)
+        borderRect.left += inset
+        borderRect.top += inset
+        borderRect.right -= inset
+        borderRect.bottom -= inset
+        val bCorners = FloatArray(8) { i ->
+            (corners[i] - inset).coerceAtLeast(0f).coerceAtMost(
+                min(borderRect.width(), borderRect.height()) / 2f,
+            )
+        }
+        border.rewind()
+        border.addRoundRect(borderRect, bCorners, Path.Direction.CW)
 
-    /** Shared shader + shadow-mask rebuild; the caller builds [silhouette]. */
-    private fun paintShadersAndShadowMasks() {
         surfacePaint.shader = gradient(115.0, 0xEB36383F.toInt(), 0xEB25272D.toInt())
         redPaint.shader = gradient(120.0, 0xFFA94449.toInt(), 0xFF692C35.toInt())
         sheenPaint.shader = LinearGradient(
@@ -241,41 +242,12 @@ class HoldPanelView(
             floatArrayOf(0f, 0.40f, 1f),
             Shader.TileMode.CLAMP,
         )
-
-        val shadowOffsetDir = when (shape) {
-            PanelShape.DOCK_LEFT -> 3f
-            PanelShape.DOCK_RIGHT -> -3f
-            PanelShape.FREE -> 0f
-        }
-        neutralShadow = makeShadowMask(8f, shadowOffsetDir, 5f)
-        nearGlow = makeShadowMask(12f)
-        farGlow = makeShadowMask(21f)
-        innerGlow = makeShadowMask(8f, inner = true)
-    }
-
-    private fun buildOpenBorder(outerRadius: Float, dockLeft: Boolean) {
-        val inset = borderPaint.strokeWidth / 2f
-        val radius = (outerRadius - inset).coerceAtLeast(0f)
-        val top = button.top + inset
-        val bottom = button.bottom - inset
-        val farEdge = if (dockLeft) button.right - inset else button.left + inset
-        val arcLeft = if (dockLeft) farEdge - 2f * radius else farEdge
-        val arcRight = arcLeft + 2f * radius
-        val startAngle = if (dockLeft) -90f else 90f
-        val dockEdge = if (dockLeft) button.left else button.right
-        val firstArcTop = if (dockLeft) top else bottom - 2f * radius
-        val secondArcTop = if (dockLeft) bottom - 2f * radius else top
-        border.rewind()
-        border.moveTo(dockEdge, if (dockLeft) top else bottom)
-        border.arcTo(arcLeft, firstArcTop, arcRight, firstArcTop + 2f * radius, startAngle, 90f, false)
-        border.arcTo(arcLeft, secondArcTop, arcRight, secondArcTop + 2f * radius, startAngle + 90f, 90f, false)
-        border.lineTo(dockEdge, if (dockLeft) bottom else top)
     }
 
     private fun gradient(angle: Double, startColor: Int, endColor: Int): LinearGradient {
         val radians = Math.toRadians(angle)
         val dx = sin(radians).toFloat()
-        val dy = -cos(radians).toFloat()
+        val dy = -kotlin.math.cos(radians).toFloat()
         val halfLength = (abs(dx * button.width()) + abs(dy * button.height())) / 2f
         val x = dx * halfLength
         val y = dy * halfLength
@@ -284,6 +256,36 @@ class HoldPanelView(
             button.centerX() + x, button.centerY() + y,
             startColor, endColor, Shader.TileMode.CLAMP,
         )
+    }
+
+    /**
+     * Rebuild the soft-edge masks only when the morph crosses a coarse
+     * bucket (blurring 4 bitmaps per MOVE event janks; the buckets keep the
+     * glow approximately right mid-drag); exact rebuild when settled.
+     */
+    private fun maybeRebuildMasks(force: Boolean) {
+        val bucket = (morphT * MASK_BUCKETS).toInt().coerceIn(0, MASK_BUCKETS)
+        if (force || bucket != maskBucket) {
+            maskBucket = bucket
+            rebuildMasks()
+        }
+    }
+
+    /** Call after physics/snap settles — refresh masks at the exact morph. */
+    fun settleVisuals() {
+        maybeRebuildMasks(force = true)
+        invalidate()
+    }
+
+    private fun rebuildMasks() {
+        if (width == 0 || height == 0) return
+        // Directional drop shadow straight off the docked side; fades to a
+        // centered drop as the shape morphs to the free circle.
+        val dirX = if (basisLeft) 3f else -3f
+        neutralShadow = makeShadowMask(8f, dirX * (1f - morphT), 5f)
+        nearGlow = makeShadowMask(12f)
+        farGlow = makeShadowMask(21f)
+        innerGlow = makeShadowMask(8f, inner = true)
     }
 
     /** Cache the soft edges on size or side changes so drawing a hold frame needs no new bitmaps. */
@@ -388,12 +390,7 @@ class HoldPanelView(
 
         val borderColor = ColorUtils.blendARGB(Color.WHITE, 0xFFF46F6F.toInt(), t)
         borderPaint.color = withOpacity(borderColor, 0.17f + 0.43f * t)
-        if (shape == PanelShape.FREE) {
-            // Full circle outline.
-            canvas.drawPath(border, borderPaint)
-        } else {
-            canvas.drawPath(border, borderPaint)
-        }
+        canvas.drawPath(border, borderPaint)
         drawIcon(canvas, t)
     }
 
@@ -404,14 +401,9 @@ class HoldPanelView(
 
     private fun drawFill(canvas: Canvas, t: Float) {
         val fillWidth = button.width() * (0.15f + 0.85f * t)
-        val fromLeft = when (shape) {
-            PanelShape.DOCK_LEFT -> true
-            PanelShape.DOCK_RIGHT -> false
-            // FREE circle: the red light grows from the panel's own center —
-            // visually "fills up" regardless of screen side.
-            PanelShape.FREE -> true
-        }
-        val fillLeft = if (fromLeft) button.left else button.right - fillWidth
+        // Sweep in from the side the panel was docked at; as the shape
+        // becomes a circle the clip keeps it contained.
+        val fillLeft = if (basisLeft) button.left else button.right - fillWidth
         fillMatrix.setScale(fillWidth * ELLIPSE_RADIUS, button.height() * ELLIPSE_RADIUS)
         fillMatrix.postTranslate(fillLeft + fillWidth / 2f, button.centerY())
         fillShader.setLocalMatrix(fillMatrix)
@@ -424,19 +416,14 @@ class HoldPanelView(
 
     private fun drawIcon(canvas: Canvas, t: Float) {
         // Icon box may not exceed the silhouette's smaller dimension.
-        val maxIconDp = when (shape) {
-            PanelShape.FREE -> min(button.width(), button.height()) / density
-            else -> button.height() / density
-        }
-        val iconDp = min(baseIconBoxDp * panelScale * iconScale, maxIconDp * 0.8f)
+        val maxIconDp = min(button.width(), button.height()) / density
+        val iconDp = min(dp(33f) * panelScale * iconScale, maxIconDp * 0.8f) / density
         val scale = (iconDp * density) / 24f * (1f - 0.07f * t)
-        // FREE (circle) centers the icon; docked shapes nudge slightly away
-        // from the flat edge, like the v3 reference.
-        val centerX = when (shape) {
-            PanelShape.FREE -> button.centerX()
-            PanelShape.DOCK_LEFT -> button.centerX() + dp(3.5f) * panelScale
-            PanelShape.DOCK_RIGHT -> button.centerX() - dp(3.5f) * panelScale
-        }
+        // Docked pills nudge the icon slightly away from the flat edge (v3);
+        // the nudge slides to 0 as the shape centers into the circle —
+        // continuous, so the icon never pops.
+        val nudge = (1f - morphT) * dp(3.5f) * panelScale * (if (basisLeft) 1f else -1f)
+        val centerX = button.centerX() + nudge
         iconPaint.color = ColorUtils.blendARGB(0xFFEEF0F5.toInt(), 0xFFFFF0F0.toInt(), t)
         iconPaint.setShadowLayer(
             1.45f + 2.9f * t, 0f, 0.73f * (1f - t),
@@ -458,6 +445,9 @@ class HoldPanelView(
         const val MIN_SCALE_PERCENT = 60
         const val MAX_SCALE_PERCENT = 160
         const val DEFAULT_SCALE_PERCENT = 100
+
+        /** Coarse morph buckets for mask regeneration while dragging. */
+        private const val MASK_BUCKETS = 4
         private const val ELLIPSE_RADIUS = 0.7071068f
         internal const val BACKSPACE_PATH =
             "M9.2 4.8h10.1A2.7 2.7 0 0 1 22 7.5v9a2.7 2.7 0 0 1-2.7 2.7H9.2" +

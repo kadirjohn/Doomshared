@@ -61,6 +61,17 @@ class SettingsActivity : ComponentActivity() {
         setContent { SettingsScreen() }
     }
 
+    override fun onPause() {
+        super.onPause()
+        // Never leave the size preview floating above other apps.
+        SizePreviewOverlay.hide()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        SizePreviewOverlay.hide()
+    }
+
     /**
      * Capture-share copy + MediaStore row verification need READ_MEDIA_IMAGES
      * + READ_MEDIA_VIDEO at runtime. Without them every session degrades to
@@ -219,6 +230,7 @@ fun SettingsScreen() {
                 ) { v ->
                     panelScale = v
                     prefs.panelScalePercent = v
+                    SizePreviewOverlay.update(ctx, v, iconScale)
                 }
                 PercentSliderRow(
                     title = stringResource(R.string.settings_icon_size),
@@ -226,6 +238,7 @@ fun SettingsScreen() {
                 ) { v ->
                     iconScale = v
                     prefs.iconScalePercent = v
+                    SizePreviewOverlay.update(ctx, panelScale, v)
                 }
             }
 
