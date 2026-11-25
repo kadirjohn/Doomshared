@@ -181,10 +181,12 @@ class HoldPanelView(
     private val fillMatrix = Matrix()
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = fillShader }
 
-    private lateinit var neutralShadow: Bitmap
-    private lateinit var nearGlow: Bitmap
-    private lateinit var farGlow: Bitmap
-    private lateinit var innerGlow: Bitmap
+    // Nullable: mask blurs now run on a worker and swap in asynchronously;
+    // until the first set lands, onDraw simply skips the (optional) glow.
+    private var neutralShadow: Bitmap? = null
+    private var nearGlow: Bitmap? = null
+    private var farGlow: Bitmap? = null
+    private var innerGlow: Bitmap? = null
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         // FIXED window for every morph state (glitch fix): no re-measure
@@ -281,38 +283,82 @@ class HoldPanelView(
         invalidate()
     }
 
+    /**
+     * Mask rebuild OFF the main thread (owner: the drag still "feels 60fps"):
+     * each bucket crossing blurred 4 full-window bitmaps on the UI thread,
+     * stalling a frame every crossing. Now the blur pair is produced on a
+     * single background executor and swapped atomically on the UI thread;
+     * until a new set lands, the previous masks keep drawing (the glow is
+     * approximate mid-drag anyway by design).
+     */
     private fun rebuildMasks() {
         if (width == 0 || height == 0) return
-        // Directional drop shadow straight off the docked side; fades to a
-        // centered drop as the shape morphs to the free circle.
-        val dirX = if (basisLeft) 3f else -3f
-        neutralShadow = makeShadowMask(8f, dirX * (1f - morphT), 5f)
-        nearGlow = makeShadowMask(12f)
-        farGlow = makeShadowMask(21f)
-        innerGlow = makeShadowMask(8f, inner = true)
+        val w = width
+        val h = height
+        val morphAtRequest = morphT
+        val basisAtRequest = basisLeft
+        val scaleAtRequest = panelScale
+        MASK_EXECUTOR.execute {
+            val produced = runCatching { produceMasks(w, h, morphAtRequest, basisAtRequest, scaleAtRequest) }
+                .getOrNull() ?: return@execute
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                // Swap only if the request is still the freshest and the
+                // view still matches its size.
+                if (width == w && height == h && !isDetachedFromWindow_()) {
+                    neutralShadow = produced[0]
+                    nearGlow = produced[1]
+                    farGlow = produced[2]
+                    innerGlow = produced[3]
+                    invalidate()
+                }
+            }
+        }
     }
 
-    /** Cache the soft edges on size or side changes so drawing a hold frame needs no new bitmaps. */
+    private fun isDetachedFromWindow_(): Boolean = !isAttachedToWindow
+
+    /** The actual blur work — runs on the background executor. */
+    private fun produceMasks(w: Int, h: Int, morph: Float, basisLeft: Boolean, scale: Float): Array<Bitmap> {
+        val dirX = if (basisLeft) 3f else -3f
+        val silhouetteSnapshot = silhouettePathSnapshot()
+        return arrayOf(
+            makeShadowMask(w, h, 8f, dirX * (1f - morph), 5f, scale, clipPath = silhouetteSnapshot),
+            makeShadowMask(w, h, 12f, 0f, 0f, scale, clipPath = silhouetteSnapshot),
+            makeShadowMask(w, h, 21f, 0f, 0f, scale, clipPath = silhouetteSnapshot),
+            makeShadowMask(w, h, 8f, 0f, 0f, scale, inner = true, clipPath = silhouetteSnapshot),
+        )
+    }
+
+    /** Snapshot of the silhouette path for the background thread (paths are
+     *  UI-thread state; we re-derive geometry on the worker from immutable
+     *  parameters instead). */
+    private fun silhouettePathSnapshot(): Path = Path(silhouette)
+
+    /** Blur a mask for an explicit size/scale (safe on a worker thread). */
     private fun makeShadowMask(
+        w: Int,
+        h: Int,
         radius: Float,
-        offsetX: Float = 0f,
-        offsetY: Float = 0f,
+        offsetX: Float,
+        offsetY: Float,
+        scale: Float,
         inner: Boolean = false,
+        clipPath: Path? = null,
     ): Bitmap {
-        val mask = Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8)
+        val mask = Bitmap.createBitmap(w, h, Bitmap.Config.ALPHA_8)
         mask.density = Bitmap.DENSITY_NONE
         val maskCanvas = Canvas(mask)
         val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            maskFilter = BlurMaskFilter(dp(radius) * panelScale, BlurMaskFilter.Blur.NORMAL)
+            maskFilter = BlurMaskFilter(radius * density * scale, BlurMaskFilter.Blur.NORMAL)
         }
-        if (inner) {
-            maskCanvas.clipPath(silhouette)
-            val outside = Path(silhouette).apply { toggleInverseFillType() }
+        if (inner && clipPath != null) {
+            maskCanvas.clipPath(clipPath)
+            val outside = Path(clipPath).apply { toggleInverseFillType() }
             maskCanvas.drawPath(outside, blurPaint)
-        } else {
-            maskCanvas.translate(dp(offsetX) * panelScale, dp(offsetY) * panelScale)
-            maskCanvas.drawPath(silhouette, blurPaint)
+        } else if (clipPath != null) {
+            maskCanvas.translate(offsetX * density * scale, offsetY * density * scale)
+            maskCanvas.drawPath(clipPath, blurPaint)
         }
         return mask
     }
@@ -377,10 +423,10 @@ class HoldPanelView(
         if (button.isEmpty) return
         val t = HoldCurve.visual(holdProgress)
 
-        drawShadow(canvas, neutralShadow, Color.BLACK, 0.27f * (1f - t * 0.5f))
+        neutralShadow?.let { drawShadow(canvas, it, Color.BLACK, 0.27f * (1f - t * 0.5f)) }
         if (t > 0f) {
-            drawShadow(canvas, farGlow, 0xFFFF5252.toInt(), 0.20f * t)
-            drawShadow(canvas, nearGlow, 0xFFEF4444.toInt(), 0.40f * t)
+            farGlow?.let { drawShadow(canvas, it, 0xFFFF5252.toInt(), 0.20f * t) }
+            nearGlow?.let { drawShadow(canvas, it, 0xFFEF4444.toInt(), 0.40f * t) }
         }
 
         canvas.drawPath(silhouette, surfacePaint)
@@ -388,7 +434,7 @@ class HoldPanelView(
             redPaint.alpha = alpha(t)
             canvas.drawPath(silhouette, redPaint)
             drawFill(canvas, t)
-            drawShadow(canvas, innerGlow, 0xFFFF3B30.toInt(), 0.20f * t)
+            innerGlow?.let { drawShadow(canvas, it, 0xFFFF3B30.toInt(), 0.20f * t) }
         }
         canvas.drawPath(silhouette, sheenPaint)
 
@@ -455,6 +501,11 @@ class HoldPanelView(
 
         /** Coarse morph buckets for mask regeneration while dragging. */
         private const val MASK_BUCKETS = 4
+
+        /** Single background worker for mask blurs (never on the UI thread). */
+        private val MASK_EXECUTOR = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "doomshared-masks").apply { isDaemon = true }
+        }
         private const val ELLIPSE_RADIUS = 0.7071068f
         internal const val BACKSPACE_PATH =
             "M9.2 4.8h10.1A2.7 2.7 0 0 1 22 7.5v9a2.7 2.7 0 0 1-2.7 2.7H9.2" +

@@ -219,7 +219,7 @@ internal class BubbleOverlay(
         params.x = windowXFor(view).coerceIn(0, (w - view.measuredWidth).toInt().coerceAtLeast(0))
         // Keep the tracked center truthful after integer rounding/clamping.
         centerX = params.x + view.silhouetteLeftFor(t, basisLeft) + view.silhouetteSideFor(t) / 2f
-        runCatching { wm.updateViewLayout(view, params) }
+        schedulePlacement(view, params)
     }
 
     /** Window-left X so the silhouette center sits at [centerX]. */
@@ -321,10 +321,34 @@ internal class BubbleOverlay(
         }
     }
 
+    /**
+     * Coalesced window placement (owner: drag still "feels 60fps"): input
+     * MOVE events arrive at touch-panel rate (120–480Hz), each previously
+     * doing a synchronous updateViewLayout binder hop. Now the params are
+     * updated immediately (state stays truthful) but the binder call runs
+     * at most ONCE per display frame on the Choreographer.
+     */
+    private var framePlacementPending = false
+    private val placementCallbacks = android.util.ArrayMap<HoldPanelView, WindowManager.LayoutParams>()
+
+    private fun schedulePlacement(view: HoldPanelView, params: WindowManager.LayoutParams) {
+        placementCallbacks[view] = params
+        if (framePlacementPending) return
+        framePlacementPending = true
+        Choreographer.getInstance().postFrameCallback {
+            framePlacementPending = false
+            val entries = placementCallbacks.entries.toList()
+            placementCallbacks.clear()
+            entries.forEach { (v, p) ->
+                if (v.isAttachedToWindow) runCatching { wm.updateViewLayout(v, p) }
+            }
+        }
+    }
+
     private fun updateLayoutY(params: WindowManager.LayoutParams, y: Int) {
         val view = panel ?: return
         params.y = y.coerceIn(0, bottomLimit(view))
-        runCatching { wm.updateViewLayout(view, params) }
+        schedulePlacement(view, params)
     }
 
     /**
