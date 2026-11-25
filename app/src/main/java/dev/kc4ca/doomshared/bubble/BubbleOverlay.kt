@@ -334,19 +334,30 @@ internal class BubbleOverlay(
      * doing a synchronous updateViewLayout binder hop. Now the params are
      * updated immediately (state stays truthful) but the binder call runs
      * at most ONCE per display frame on the Choreographer.
+     *
+     * Crash fix (owner's captured debug log): the OLD ArrayMap iteration
+     * raced a re-entrant schedulePlacement inside the same frame callback —
+     * MapIterator.getKey() hit an empty backing array and killed the
+     * process (the "baloncuk birden bire disappear" force-close). The
+     * pending work now lives in a plain list snapshot: drained atomically,
+     * no live map iterators anywhere.
      */
     private var framePlacementPending = false
-    private val placementCallbacks = android.util.ArrayMap<HoldPanelView, WindowManager.LayoutParams>()
+    private val pendingPlacements = ArrayList<Pair<HoldPanelView, WindowManager.LayoutParams>>()
 
     private fun schedulePlacement(view: HoldPanelView, params: WindowManager.LayoutParams) {
-        placementCallbacks[view] = params
+        // Replace any queued entry for the same view (last write wins).
+        pendingPlacements.removeAll { it.first === view }
+        pendingPlacements.add(view to params)
         if (framePlacementPending) return
         framePlacementPending = true
         Choreographer.getInstance().postFrameCallback {
             framePlacementPending = false
-            val entries = placementCallbacks.entries.toList()
-            placementCallbacks.clear()
-            entries.forEach { (v, p) ->
+            // Drain atomically — a MOVE arriving DURING this loop re-queues
+            // for the next frame, never mutating the snapshot we iterate.
+            val drained = ArrayList(pendingPlacements)
+            pendingPlacements.clear()
+            drained.forEach { (v, p) ->
                 if (v.isAttachedToWindow) runCatching { wm.updateViewLayout(v, p) }
             }
         }
