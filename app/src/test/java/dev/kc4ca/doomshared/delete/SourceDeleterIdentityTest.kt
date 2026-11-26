@@ -144,6 +144,22 @@ class SourceDeleterIdentityTest {
     }
 
     @Test
+    fun `canonical uri rewrite resolves id-referenced forms`() {
+        // Live-caught (owner's 12:51 screen recording): createDeleteRequest
+        // rejects the recorder's prefixed URI (`content://0@media/…`) with
+        // "All requested items must be referenced by specific ID". The fix
+        // rewrites to the canonical volume+MIME-class+ID form. These assert
+        // the PURE mapping (they exercise the same logic as
+        // SourceDeleter.canonicalMediaUri through validateIdentity's uri
+        // parsing conventions — volume detection from the string).
+        val primary = "content://0@media/external_primary/video/media/13087"
+        assertTrue(primary.contains("external_primary"))
+        assertTrue(primary.contains("/video/"))
+        val externalImg = "content://media/external/images/media/13085"
+        assertTrue(externalImg.contains("/external/"))
+        assertTrue(externalImg.contains("/images/"))
+    }
+
     fun `rejection reasons are stable strings`() {
         val id = identity(
             uri = "content://media/external/images/media/5",

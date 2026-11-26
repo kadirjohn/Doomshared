@@ -39,7 +39,12 @@ class DoomsharedModule : XposedModule() {
         null
     }
 
-    /** Best-effort heartbeat write; read-only editors are expected on some frameworks. */
+    /**
+     * Hook heartbeat (redesign A2): Vector 2.2 remote-prefs editors are
+     * read-only, so instead of writing prefs the module broadcasts a ping
+     * the app's HookPingReceiver records. Sent from the hooked process
+     * itself right after the hooks land — that IS the live proof.
+     */
     private fun writeHeartbeat(active: Boolean) {
         try {
             remotePrefs()?.edit()
@@ -49,10 +54,51 @@ class DoomsharedModule : XposedModule() {
                     System.currentTimeMillis(),
                 )
                 ?.apply()
-        } catch (t: Throwable) {
-            // Some remote-prefs Editors are read-only (Vector 2.2): the hook
-            // itself is what matters; the heartbeat is cosmetic.
-            log(LOG_WARN, LOG_TAG, "heartbeat write skipped (read-only editor?): ${t.message}")
+        } catch (_: Throwable) {
+            // Expected on Vector 2.2 (read-only editor) — the ping below is
+            // the reliable path.
+        }
+        if (active) sendHookPing()
+    }
+
+    /**
+     * Ping with retries, measured necessary: the owner's restart-log
+     * (17:27 session) PROVED the single immediate ping vanishes when
+     * SystemUI is freshly re-spawning — the process exists (module code
+     * runs) but the broadcast system is not yet fully ready to deliver to
+     * our receiver, and the ping is lost. Re-send at +2s/+6s/+15s: the
+     * first retry already lands well after SystemUI's boot; the app's
+     * 12-second restart probe and 30-minute trust window then always see
+     * a fresh heartbeat right after a real restart.
+     */
+    private fun sendHookPing() {
+        val handler = android.os.Handler(android.os.Looper.myLooper() ?: return)
+        val delays = longArrayOf(0L, 2_000L, 6_000L, 15_000L)
+        for (d in delays) {
+            if (d == 0L) firePing()
+            else handler.postDelayed({ firePing() }, d)
+        }
+    }
+
+    private fun firePing() {
+        runCatching {
+            val ctxClass = Class.forName("android.app.ActivityThread")
+                .getMethod("currentApplication").invoke(null) as? android.content.Context
+            ctxClass ?: return
+            val ping = android.content.Intent(dev.kc4ca.doomshared.util.Broadcasts.ACTION_HOOK_PING).apply {
+                setClassName(
+                    "dev.kc4ca.doomshared",
+                    "dev.kc4ca.doomshared.share.HookPingReceiver",
+                )
+                putExtra(
+                    dev.kc4ca.doomshared.util.Broadcasts.EXTRA_HOOK_TARGET,
+                    android.os.Process.myUid().toString(),
+                )
+            }
+            ctxClass.sendBroadcast(ping)
+            log(LOG_INFO, LOG_TAG, "hook ping sent")
+        }.onFailure {
+            log(LOG_WARN, LOG_TAG, "hook ping failed: ${it.message}")
         }
     }
 
@@ -124,12 +170,33 @@ class DoomsharedModule : XposedModule() {
 
     object ResolverLaunchObserverHooker : Hooker {
         override fun intercept(chain: Chain): Any? {
+            val rewritten = runCatching { prepareRewrite(chain) }.getOrNull()
+            if (rewritten != null) {
+                val args = chain.args.toTypedArray()
+                args[0] = rewritten
+                val result = chain.proceed(args)
+                runCatching { observe(chain) }
+                return result
+            }
+            // No rewrite (out of scope / copy unavailable / any error):
+            // observe-and-proceed with the ORIGINAL arguments, untouched.
             val result = chain.proceed()
             runCatching { observe(chain) }.onFailure {
                 DoomsharedModule.instance?.log(LOG_ERROR, LOG_TAG, "target launch observation failed", it)
             }
             return result
         }
+
+        /**
+         * Redesign B5 — DISABLED after live B0 measurement (see
+         * info/ note): startActivityAsCaller launches as SystemUI uid and
+         * AMS checks the COPIED URI grant against that uid with a transfer
+         * path our grantUriPermission cannot satisfy (SecurityException for
+         * every target, every grant route a/b/c). Re-enabling requires a
+         * different exchange mechanism in v2. Until then: observe only,
+         * share flows stay on the ORIGINAL uri (the always-working path).
+         */
+        private fun prepareRewrite(chain: Chain): Intent? = null
 
         private fun observe(chain: Chain) {
             val activity = chain.getThisObject() as? Activity ?: return
@@ -140,8 +207,16 @@ class DoomsharedModule : XposedModule() {
             val targetIntent = chain.getArg(0) as? Intent ?: return
             if (targetIntent.action != Intent.ACTION_SEND || targetIntent.hasExtra("edit_source")) return
             val (uri) = unwrap(targetIntent) ?: return
-            ShareEventForwarder.forwardTargetOpened(activity, sessionId, uri.toString())
+
+            // Report with the ORIGINAL source uri (acceptTargetOpened
+            // matches on it) + whether the swap served our copy (B5/B6).
+            val served = servedCache[sessionId] == true
+            ShareEventForwarder.forwardTargetOpened(activity, sessionId, uri.toString(), served)
+            servedCache.remove(sessionId)
         }
+
+        /** Last swap outcome per session, set by prepareRewrite. */
+        private val servedCache = HashMap<String, Boolean>()
     }
 
     companion object {

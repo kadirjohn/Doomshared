@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Doomshared</string>
+    <string name="xposed_description">Cleans the source screenshot/screen-recording after it is shared</string>
+
+    <!-- Bubble -->
+    <string name="bubble_hint">Hold to delete once you are done sharing</string>
+    <string name="bubble_hint_video">Hold to delete the video once you are done</string>
+    <string name="bubble_delete_done">Source file deleted</string>
+    <string name="bubble_delete_failed">Delete failed — source kept</string>
+    <string name="bubble_delete_running">Deleting…</string>
+    <string name="bubble_content_desc">Doomshared delete confirmation</string>
+    <string name="bubble_close_desc">Close and keep the file</string>
+
+    <!-- Notification fallback -->
+    <string name="notif_channel_verify">Delete confirmation</string>
+    <string name="notif_verify_title">Share complete</string>
+    <string name="notif_verify_text">Tap to confirm deleting the source</string>
+    <string name="notif_verify_action_delete">Delete</string>
+    <string name="notif_verify_action_keep">Keep</string>
+    <string name="notif_delete_done_title">Source deleted</string>
+    <string name="notif_delete_failed_title">Delete failed</string>
+    <string name="notif_delete_failed_text">The source file was kept</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Doomshared</string>
+    <string name="settings_subtitle">Source cleanup after sharing</string>
+
+    <!-- Status card -->
+    <string name="status_pending_label">Pending</string>
+    <string name="status_pending_title">Hook not connected yet</string>
+    <string name="status_heartbeat_age">Module last signaled %1$s ago</string>
+    <string name="status_pending_text">Add the two apps below to the module scope in Vector, then restart SystemUI.</string>
+    <string name="status_active_label">Active</string>
+    <string name="status_active_title">Hook is running</string>
+    <string name="settings_restart_systemui">Restart SystemUI</string>
+    <string name="settings_restart_dialog_text">SystemUI and IntentResolver will restart. The screen refreshes for a moment; no unsaved data is affected.</string>
+    <string name="settings_restart_ok">SystemUI restarted — the module reloads fresh</string>
+    <string name="settings_restart_failed">Restart failed: %1$s</string>
+
+    <!-- First-run checks -->
+    <string name="root_missing_title">Root access not found</string>
+    <string name="root_missing_text">The module is active on the Vector/LSPosed side. Restarting SystemUI needs KernelSU/Magisk root access; accept the su prompt or use the restart button later.</string>
+
+    <!-- Manual mode -->
+    <string name="settings_manuel_section">Manual mode</string>
+    <string name="settings_enable_bubble">Delete bubble</string>
+    <string name="settings_enable_bubble_sub">Show the delete key when a screenshot is shared</string>
+
+    <!-- Timing -->
+    <string name="settings_timing_section">Timing</string>
+    <string name="settings_hold_threshold">Hold threshold</string>
+    <string name="settings_bubble_timeout">Bubble duration</string>
+    <string name="settings_copy_keep">Keep share copy for</string>
+
+    <!-- Appearance size -->
+    <string name="settings_size_section">Appearance size</string>
+    <string name="settings_panel_size">Bubble size</string>
+    <string name="settings_icon_size">Icon size</string>
+
+    <!-- Auto mode -->
+    <string name="settings_auto_section">Auto mode</string>
+    <string name="settings_auto_screenshot">Auto-delete screenshots after sharing</string>
+    <string name="settings_auto_video">Auto-delete screen recordings after sharing</string>
+    <string name="settings_auto_dialog_title">Turn on auto-delete?</string>
+    <string name="settings_auto_dialog_text_shot">Screenshots will be deleted automatically after they are shared.</string>
+    <string name="settings_auto_dialog_text_video">Screen recordings will be deleted automatically after they are shared.</string>
+    <string name="settings_auto_dialog_cancel">Cancel</string>
+    <string name="settings_auto_dialog_enable">Turn on</string>
+
+    <!-- Permissions -->
+    <string name="settings_perm_section">Permissions</string>
+    <string name="settings_perm_all_ok">All permissions granted · 3/3</string>
+    <string name="settings_perm_overlay">Display over other apps</string>
+    <string name="settings_perm_notif">Notifications</string>
+    <string name="settings_perm_media">Media management</string>
+    <string name="settings_perm_granted">Granted</string>
+    <string name="settings_perm_missing">Missing</string>
+    <string name="settings_perm_grant">Grant</string>
+
+    <!-- Localized time units -->
+    <string name="unit_ms">%1$d ms</string>
+    <string name="unit_seconds">%1$d s</string>
+    <string name="unit_minutes">%1$d min</string>
+    <string name="copy_keep_off">Off</string>
+    <string name="settings_module_scope_hint_systemui">SystemUI</string>
+    <string name="settings_module_scope_hint_intentresolver">IntentResolver</string>
+
+    <!-- Debug logs (owner request) -->
+    <string name="settings_debug_section">Logs</string>
+    <string name="settings_debug_entry_count">%1$d logs · latest: %2$s</string>
+    <string name="settings_debug_none_yet">No logs yet — open the page</string>
+    <string name="debug_page_title">Debug logs</string>
+    <string name="debug_zip_share">Share zip</string>
+    <string name="debug_zipping">Archiving…</string>
+    <string name="debug_zip_ready">Zip ready — share sheet opened</string>
+    <string name="debug_share_failed">Could not start sharing</string>
+    <string name="debug_empty">No logs yet. Each screenshot share records ~30 seconds of logs; force-close stacks land here too.</string>
+</resources>

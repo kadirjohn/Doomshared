@@ -4,7 +4,7 @@ Android'de ekran görüntüsü veya ekran kaydı paylaşıldıktan sonra cihazda
 
 **Mimari:** Kotlin uygulaması + Vector/LSPosed modülü (libxposed API 101)
 **Hedef cihazlar:** Xiaomi 15 Ultra (Neoteric OS / Android 17) + Pixel 9
-**Durum:** v0.2.0 — canlı doğrulanmış prototip (gözlemci mimari, sürekli morph balonu, otomatik mod, boyut önizlemesi)
+**Durum:** v0.4.0 — gerçek paylaşım kopyası (ekran görüntüleri); Material 3 Expressive ayar ekranı; gözlemci mimari, sürekli morph balonu, otomatik mod
 
 ## Ne yapıyor
 
@@ -55,7 +55,8 @@ uygulama asla ikinci bir paylaşım menüsü açmaz):
 - Vazgeçilen paylaşımlarda (menü hedefsiz kapandı) silme yok: gözlemci hedef
   başlatması görmez.
 - Alıcı uygulama içindeki gönderim durumu doğrulanamaz (uygulamaya özel);
-  sözleşme **hedefin açılmasıdır** — ayarlar ekranında açıkça belirtilir.
+  sözleşme **hedefin açılmasıdır**. Manuel moddaki silme tuşu bu sözleşmeyi
+  taşır; otomatik mod açılırken onay penceresinde açıkça belirtilir.
 
 ## Kurulum (kişisel cihaz)
 

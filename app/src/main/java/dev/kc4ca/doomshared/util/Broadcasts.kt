@@ -16,6 +16,9 @@ object Broadcasts {
     /** Module observed that a capture Share action is starting. */
     const val ACTION_SYSTEM_SERVER_STARTED = "dev.kc4ca.doomshared.SYSTEM_SERVER_STARTED"
 
+    /** Redesign-A2 live-hook ping: the module's hooks just landed. */
+    const val ACTION_HOOK_PING = "dev.kc4ca.doomshared.HOOK_PING"
+
     const val EXTRA_SESSION_ID = "session_id"
     const val EXTRA_SOURCE_URI = "source_uri"
     const val EXTRA_USER_HASH = "user_hash"
@@ -23,4 +26,7 @@ object Broadcasts {
     const val EXTRA_MIME = "mime_type"
     const val EXTRA_KIND = "capture_kind"          // "screenshot" | "recording"
     const val EXTRA_HOOK_TARGET = "hook_target"     // systemui | intentresolver
+
+    /** Redesign B5: set on the target-opened signal when the copy was served. */
+    const val EXTRA_COPY_SERVED = "copy_served"
 }

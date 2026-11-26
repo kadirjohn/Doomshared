@@ -22,40 +22,78 @@
     <string name="notif_delete_failed_title">Silme başarısız</string>
     <string name="notif_delete_failed_text">Kaynak dosya korundu</string>
 
-    <!-- Settings -->
+    <!-- Settings (redesign A) -->
     <string name="settings_title">Doomshared</string>
     <string name="settings_subtitle">Paylaş sonrası kaynak temizliği</string>
-    <string name="settings_manuel_section">Manuel mod</string>
-    <string name="settings_timing_section">Zamanlama</string>
-    <string name="settings_size_section">Görünüm boyutu</string>
-    <string name="settings_panel_size">Balon boyutu</string>
-    <string name="settings_icon_size">İkon boyutu</string>
+
+    <!-- Durum kartı (A2) -->
+    <string name="status_pending_label">Beklemede</string>
+    <string name="status_pending_title">Hook henüz bağlanmadı</string>
+    <string name="status_heartbeat_age">Modül son sinyalini %1$s önce verdi</string>
+    <string name="status_pending_text">Vector\'da aşağıdaki iki uygulamayı modül kapsamına ekle, sonra SystemUI\'yi yeniden başlat.</string>
+    <string name="status_active_label">Aktif</string>
+    <string name="status_active_title">Hook çalışıyor</string>
     <string name="settings_restart_systemui">SystemUI\'yi yeniden başlat</string>
+    <string name="settings_restart_dialog_text">SystemUI ve IntentResolver yeniden başlatılacak. Ekran bir saniyeliğine tazelenir; kaydedilmemiş veri yok.</string>
     <string name="settings_restart_ok">SystemUI yeniden başlatıldı — modül taze yüklenir</string>
     <string name="settings_restart_failed">Yeniden başlatma başarısız: %1$s</string>
-    <string name="settings_auto_section">Otomatik mod</string>
+
+    <!-- Manuel mod (A5) -->
+    <string name="settings_manuel_section">Manuel mod</string>
     <string name="settings_enable_bubble">Silme balonu</string>
-    <string name="settings_enable_bubble_sub">Hedef açılınca basılı tutarak silme onayı göster</string>
-    <string name="settings_auto_screenshot">Ekran görüntülerini otomatik sil</string>
-    <string name="settings_auto_screenshot_sub">Hedef açıldığında onaysız kalıcı silme</string>
-    <string name="settings_auto_video">Ekran kayıtlarını otomatik sil</string>
-    <string name="settings_auto_video_sub">Hedef açıldığında onaysız kalıcı silme</string>
-    <string name="settings_contract">Sistem paylaşım menüsünde hedef açıldığında çalışır. Hedef uygulamada gönderimden vazgeçersen kaynak dosya silinmiş olabilir.</string>
+    <string name="settings_enable_bubble_sub">Ekran görüntüsü paylaşılınca silme tuşunu göster</string>
+
+    <!-- Zamanlama (A6) -->
+    <string name="settings_timing_section">Zamanlama</string>
     <string name="settings_hold_threshold">Basılı tutma eşiği</string>
-    <string name="settings_bubble_timeout">Balon süresi</string>
+    <string name="settings_bubble_timeout">Baloncuk süresi</string>
     <string name="settings_copy_keep">Paylaşım kopyasını tutma süresi</string>
+
+    <!-- Görünüm boyutu (A7) -->
+    <string name="settings_size_section">Görünüm boyutu</string>
+    <string name="settings_panel_size">Baloncuk boyutu</string>
+    <string name="settings_icon_size">İkon boyutu</string>
+
+    <!-- Otomatik mod (A8) -->
+    <string name="settings_auto_section">Otomatik mod</string>
+    <string name="settings_auto_screenshot">Ekran görüntülerini paylaştıktan sonra otomatik sil</string>
+    <string name="settings_auto_video">Ekran kayıtlarını paylaştıktan sonra otomatik sil</string>
+    <string name="settings_auto_dialog_title">Otomatik silme açılsın mı?</string>
+    <string name="settings_auto_dialog_text_shot">Ekran görüntüleri, paylaşıldıktan sonra otomatik olarak silinecek.</string>
+    <string name="settings_auto_dialog_text_video">Ekran kayıtları, paylaşıldıktan sonra otomatik olarak silinecek.</string>
+    <string name="settings_auto_dialog_cancel">Vazgeç</string>
+    <string name="settings_auto_dialog_enable">Aç</string>
+
+    <!-- First-run checks (owner request) -->
+    <string name="root_missing_title">Root erişimi bulunamadı</string>
+    <string name="root_missing_text">Modül Vector/LSPosed tarafında aktif. SystemUI restart için KernelSU/Magisk root erişimi gerekiyor; su istemini onayla ya da restart düğmesini daha sonra kullan.</string>
+
+    <!-- İzinler (A9) -->
     <string name="settings_perm_section">İzinler</string>
+    <string name="settings_perm_all_ok">Tüm izinler verildi · 3/3</string>
     <string name="settings_perm_overlay">Diğer uygulamaların üstünde göster</string>
-    <string name="settings_perm_overlay_sub">Balon için gerekli</string>
     <string name="settings_perm_notif">Bildirimler</string>
-    <string name="settings_perm_notif_sub">Bildirim yedeği için gerekli</string>
     <string name="settings_perm_media">Medya yönetimi</string>
-    <string name="settings_perm_media_sub">Onaysız MediaStore silme için (isteğe bağlı)</string>
     <string name="settings_perm_granted">Verildi</string>
     <string name="settings_perm_missing">Eksik</string>
-    <string name="settings_diagnostics">Tanılama</string>
-    <string name="settings_hook_active">Hook durumu: %1$s</string>
-    <string name="settings_hook_active_yes">aktif</string>
-    <string name="settings_hook_active_no">beklemede</string>
-    <string name="settings_module_scope">Vector kapsamına SystemUI ve IntentResolver ekli olmalı</string>
+    <string name="settings_perm_grant">İzin ver</string>
+
+    <!-- Localized time units -->
+    <string name="unit_ms">%1$d ms</string>
+    <string name="unit_seconds">%1$d sn</string>
+    <string name="unit_minutes">%1$d dk</string>
+    <string name="copy_keep_off">Kapalı</string>
+    <string name="settings_module_scope_hint_systemui">SystemUI</string>
+    <string name="settings_module_scope_hint_intentresolver">IntentResolver</string>
+
+    <!-- Debug logs (owner request) -->
+    <string name="settings_debug_section">Kayıtlar</string>
+    <string name="settings_debug_entry_count">%1$d kayıt · son: %2$s</string>
+    <string name="settings_debug_none_yet">Henüz kayıt yok — sayfayı aç</string>
+    <string name="debug_page_title">Hata ayıklama kayıtları</string>
+    <string name="debug_zip_share">Zip paylaş</string>
+    <string name="debug_zipping">Arşivleniyor…</string>
+    <string name="debug_zip_ready">Zip hazır — paylaşım sayfası açıldı</string>
+    <string name="debug_share_failed">Paylaşım başlatılamadı</string>
+    <string name="debug_empty">Henüz kayıt yok. Ekran görüntüsü paylaştığında uygulama ~30 saniyelik log kaydeder; force close kayıtları da buraya düşer.</string>
 </resources>

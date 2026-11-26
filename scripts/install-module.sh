@@ -39,7 +39,7 @@ step "Durum…"
 
 if [[ "${1:-}" == "--restart-systemui" ]]; then
   step "SystemUI yeniden başlatılıyor (modül enjeksiyonu için)…"
-  "$ADB" shell "su 0 killall com.android.systemui"
+  "$ADB" shell "su 0 sh -c 'killall com.android.systemui; killall com.android.intentresolver; true'"
   sleep 3
   step "Vector log (doomshared)…"
   "$ADB" shell "su 0 $CLI log cat" 2>/dev/null | grep -i doomshared | tail -20 || echo "(henüz log yok)"

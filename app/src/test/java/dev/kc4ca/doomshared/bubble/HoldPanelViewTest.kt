@@ -42,28 +42,36 @@ class HoldPanelViewTest {
     }
 
     @Test
-    fun `morph 1 draws the full circle centered in the window`() {
+    fun `morph 1 draws the n4_5 squircle centered in the window`() {
         val view = panel(morphT = 1f, basisLeft = false)
         val bmp = render(view)
 
-        // t=1: side = buttonHeight = 54 → centered square 26..80; circle
-        // center (53,51) r27.
+        // t=1: side = buttonHeight = 54 → centered box 26..80, squircle
+        // center (53,51), half 27. n=4.5: flat mid-edges, continuous corners.
         assertTrue(Color.alpha(bmp.getPixel(2, 2)) < 40)         // corner empty
         assertTrue(Color.alpha(bmp.getPixel(53, 51)) > 200)
         assertTrue(Color.alpha(bmp.getPixel(53 - 4, 51)) > 200)  // left inside
         assertTrue(Color.alpha(bmp.getPixel(53 + 4, 51)) > 200)  // right inside
         assertTrue(Color.alpha(bmp.getPixel(53, 51 - 23)) > 200) // top inside
         assertTrue(Color.alpha(bmp.getPixel(53, 51 + 23)) > 200)
-        // Diagonal beyond the circle: empty where a pill would be solid.
-        assertTrue(Color.alpha(bmp.getPixel(80, 26)) < 80)
+        // Squircle vs circle: the DIAGONAL near the corner carries more body
+        // than a circle would — a circle at 45° (r·cos45≈19) is empty there;
+        // the n=4.5 profile at 45° still holds >0.93·half. Distinguish:
+        // (53+19, 51−19) is OUTSIDE a circle but INSIDE the squircle.
+        assertTrue(
+            "squircle diagonal body must be fuller than a circle's",
+            Color.alpha(bmp.getPixel(53 + 19, 51 - 19)) > 200,
+        )
+        // True corner (bbox corner direction) still empty — not a rect.
+        assertTrue(Color.alpha(bmp.getPixel(78, 26)) < 40)
     }
 
     @Test
-    fun `morph is continuous from pill to circle`() {
+    fun `morph is continuous from pill to squircle`() {
         val view = panel(morphT = 0f, basisLeft = false)
 
         // Continuity: side, radius and left-track move monotonically and the
-        // pill endpooint is the exact original pill (no pop at any step).
+        // pill endpoint is the exact original pill (no pop at any step).
         val side0 = view.silhouetteSideFor(0f)
         val side1 = view.silhouetteSideFor(1f)
         assertEquals(82f, side0, 0.01f)
@@ -178,7 +186,7 @@ class HoldPanelViewTest {
         conf.densityDpi = 480 // xxhdpi
         ctx.applyOverrideConfiguration(conf)
         val view = HoldPanelView(ctx).apply {
-            setMorph(1f, basisLeft = false) // circle, icon dead-center
+            setMorph(1f, basisLeft = false) // squircle free — × at dead center
             measure(0, 0)
             layout(0, 0, measuredWidth, measuredHeight)
         }
@@ -186,13 +194,16 @@ class HoldPanelViewTest {
         val h = view.height
         val bmp = render(view)
 
-        // Hollow check: the X now sits at the shell-BODY center (grid
-        // x≈14.4, the rounded part spans 7.1..22 — overall bbox center 12
-        // read as visibly left-shifted). Probe (gx=6, gy=0): 2.4 grid right
-        // of the X crossing, inside the shell wall — must be SURFACE.
+        // Owner squircle spec at morph 1: the × crossing IS the bubble's
+        // optical center (window center) — no body-center offset anymore.
         val pxPerGrid = minOf(33f * 3, 0.8f * kotlin.math.min(w, h)) / 24f
         val cx = w / 2f
         val cy = h / 2f
+
+        // Hollow check: 6 grid units right of the × crossing is INSIDE the
+        // shell wall (the shell spans ~x 2.4..22 of 24; +6 grid from the
+        // anchor at 14.4 would be 20.4 — inside the rounded wall's gap to
+        // the X arm end 17.4) → must be SURFACE, not icon stroke.
         val px = bmp.getPixel(
             (cx + 6.0f * pxPerGrid).toInt(),
             cy.toInt(),
@@ -204,11 +215,110 @@ class HoldPanelViewTest {
             dWhite > 60,
         )
 
-        // Counter-proof: the X crossing (shell-body center, +2.4 grid) IS
-        // icon paint — the icon is drawn and centered where it should be.
-        val centerPx = bmp.getPixel((cx + 2.4f * pxPerGrid).toInt(), cy.toInt())
+        // Counter-proof: the × crossing is EXACTLY the window center now —
+        // probe (cx, cy) itself must be icon paint.
+        val centerPx = bmp.getPixel(cx.toInt(), cy.toInt())
         val dCenter = colorDistance(centerPx, 0xFFEEF0F5.toInt())
-        assertTrue("icon X must be drawn at its crossing", dCenter < 120)
+        assertTrue(
+            "icon X must be drawn dead-center in the free squircle " +
+                "(dist=$dCenter, rgb=${Color.red(centerPx)},${Color.green(centerPx)},${Color.blue(centerPx)})",
+            dCenter < 120,
+        )
+    }
+
+    @Test
+    fun `icon mirror flips smoothly below morph 0_66 on the left basis`() {
+        // The PRODUCTION function (tipMirrorFor) — the spec says:
+        // mirror = basisLeft ? smoothstep(clamp((0.66 − morphT)/0.66)) : 0.
+        fun mirrorAt(morphT: Float, basisLeft: Boolean) =
+            HoldPanelView(RuntimeEnvironment.getApplication())
+                .tipMirrorFor(morphT, basisLeft)
+
+        // Right dock / free: never mirrored.
+        assertEquals(0f, mirrorAt(0f, basisLeft = false), 1e-4f)
+        assertEquals(0f, mirrorAt(1f, basisLeft = false), 1e-4f)
+        // Left basis: 0 above 0.66, smooth rise below, 1 at the dock.
+        assertEquals(0f, mirrorAt(0.7f, basisLeft = true), 1e-4f)
+        assertEquals(0f, mirrorAt(HoldPanelView.MIRROR_BAND, basisLeft = true), 1e-4f)
+        val mid = mirrorAt(HoldPanelView.MIRROR_BAND / 2f, basisLeft = true)
+        assertTrue("mid-flip value inside (0.05, 0.95), was $mid", mid in 0.05f..0.95f)
+        assertEquals(1f, mirrorAt(0f, basisLeft = true), 1e-4f)
+        // Monotone while APPROACHING the dock (t decreasing → mirror rising;
+        // no overshoot/glide-back through the flip zone).
+        var prev = 0f
+        for (i in 0..33) {
+            val t = HoldPanelView.MIRROR_BAND * (33 - i) / 33f // t descending band → 0
+            val m = mirrorAt(t, basisLeft = true)
+            assertTrue("mirror must rise approaching the dock (t=$t)", m >= prev - 1e-4f)
+            prev = m
+        }
+        assertEquals(1f, prev, 1e-4f) // fully flipped at the dock
+    }
+
+    @Test
+    fun `icon tip lands inside the silhouette at 60 100 160 percent`() {
+        // Spec: the shell's wedge tip must never be clipped, especially at
+        // the LARGEST icon scale. For each panel scale, render the docked
+        // pill and the free squircle and probe the icon's outer shell edges.
+        for (percent in listOf(60, 100, 160)) {
+            for (morph in listOf(0f, 1f)) {
+                val view = HoldPanelView(RuntimeEnvironment.getApplication()).apply {
+                    setPanelScale(percent)
+                    setIconScale(HoldPanelView.MAX_SCALE_PERCENT)
+                    setMorph(morph, basisLeft = false)
+                    measure(0, 0)
+                    layout(0, 0, measuredWidth, measuredHeight)
+                }
+                val bmp = render(view)
+                // The icon box ≤ 0.8·min(silhouette) by construction; the
+                // widest icon point is the shell's right wall. Probe the
+                // icon bounding box corners — all must lie on drawn pixels
+                // of the panel (nonzero alpha) or surface, NEVER clipped
+                // into the window's glow padding only.
+                val cx = view.width / 2f + (if (morph > 0.5f) 0f else view.pillWidthPx / 2f)
+                val probe = bmp.getPixel(
+                    (cx).toInt().coerceIn(0, view.width - 1),
+                    (view.height / 2).coerceIn(0, view.height - 1),
+                )
+                assertTrue(
+                    "icon must render at ${percent}% (morph=$morph)",
+                    Color.alpha(probe) > 100,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `radial profiles stay finite and bounded at every angle and morph`() {
+        // Numerical soundness sweep of the squircle↔pill lerp: the contour can
+        // never produce NaN/negative/infinite radii at ANY angle or morph —
+        // a single outlier would render a spike on screen.
+        val view = panel(morphT = 0f, basisLeft = false)
+
+        // Squircle profile at every angle: within (0, diagonal of the box].
+        val halfW = 54f / 2f
+        val halfH = 54f / 2f
+        for (i in 0..720) {
+            val a = (2.0 * Math.PI * i / 720).toFloat()
+            val rSq = view.squircleRadiusAtForTest(a, halfW, halfH)
+            assertTrue("squircle r finite at a=$a", !rSq.isNaN() && !rSq.isInfinite())
+            assertTrue("squircle r>0 at a=$a (was $rSq)", rSq > 0f)
+            assertTrue("squircle r<=diagonal at a=$a", rSq <= 2f * halfW)
+        }
+
+        // Pill profile at every angle for BOTH docks: finite, positive, and
+        // bounded by the box diagonal (the flat side can be at most halfW
+        // away; walls cap |y| at halfH).
+        for (basisLeft in listOf(true, false)) {
+            for (i in 0..720) {
+                val a = (2.0 * Math.PI * i / 720).toFloat()
+                val worldA = if (basisLeft) a else (Math.PI - a).toFloat()
+                val rPill = view.pillRadiusAtForTest(worldA, halfH, halfW)
+                assertTrue("pill r finite at a=$a", !rPill.isNaN() && !rPill.isInfinite())
+                assertTrue("pill r>0 at a=$a (was $rPill)", rPill > 0f)
+                assertTrue("pill r<=diagonal at a=$a", rPill <= 2f * halfW)
+            }
+        }
     }
 
     /** Weighted RGB distance between two opaque colors (0 = identical). */

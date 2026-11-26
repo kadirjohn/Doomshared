@@ -49,6 +49,21 @@ class ShareFlowActivity : Activity() {
             return
         }
 
+        // The module's event reaching us IS the live proof that the hook is
+        // wired (Vector 2.2 remote-prefs editors are read-only, so the module
+        // itself cannot record a heartbeat — A2 accuracy relies on this).
+        Prefs.get(this).apply {
+            hookActive = true
+            lastHookHeartbeat = System.currentTimeMillis()
+        }
+
+        // Owner-requested capture-time debug window: tail our own logcat
+        // into a file while the share resolves (bubble, deletion, any force
+        // close) so bugs are inspectable afterwards from settings.
+        runCatching {
+            dev.kc4ca.doomshared.debug.DebugLog.beginSession(this, session.id)
+        }
+
         val prefs = Prefs.get(this)
         if (!copyRequired(prefs, session.kind)) {
             // Observer architecture: the receiver reads the ORIGINAL uri —
@@ -67,14 +82,22 @@ class ShareFlowActivity : Activity() {
     }
 
     /**
-     * The copy exists for exactly one purpose: the auto-delete readiness
-     * gate (manual-mode deletion is user-confirmed so the user has chosen
-     * to break the share themselves; auto mode must not). Only sessions
-     * that could auto-delete pay for the copy.
+     * When a temp copy is prepared (redesign B3):
+     *  - screenshots: ALWAYS (the swap gate serves them to targets and
+     *    screenshots are small — both manual and auto modes benefit)
+     *  - recordings: only when auto mode could delete them (the recording
+     *    swap path is out of scope this round; the copy remains the auto
+     *    readiness gate only)
      */
-    private fun copyRequired(prefs: Prefs, kind: CaptureKind): Boolean = when (kind) {
-        CaptureKind.SCREENSHOT -> !prefs.bubbleManualMode && prefs.autoScreenshots
-        CaptureKind.SCREEN_RECORDING -> !prefs.bubbleManualMode && prefs.autoRecordings
+    private fun copyRequired(prefs: Prefs, kind: CaptureKind): Boolean {
+        // "Kapalı" (copyKeepMs == 0): no temp copy at all. Manual long-press
+        // deletes immediately exactly as the owner wants; auto mode's
+        // copyServed gate naturally stays off without a copy.
+        if (prefs.copyKeepMs <= 0) return false
+        return when (kind) {
+            CaptureKind.SCREENSHOT -> true
+            CaptureKind.SCREEN_RECORDING -> !prefs.bubbleManualMode && prefs.autoRecordings
+        }
     }
 
     private fun prepareCopyAsync(session: ShareSession) {
@@ -90,6 +113,11 @@ class ShareFlowActivity : Activity() {
                 SessionStage.PREPARING -> {
                     if (copy != null) {
                         SessionRepository.advance(session.id, SessionStage.AWAITING_TARGET)
+                        // Cleanup timing (B6): a CLAIMED screenshot copy gets
+                        // its keep-window armed at copyServed time (receiver
+                        // starts reading then). READY-but-unclaimed copies
+                        // still need a sweeper window — schedule the
+                        // prepare-time fallback; a later claim re-arms it.
                         copyManager.scheduleCleanup(session.id, Prefs.get(this).copyKeepMs)
                         Log.i(TAG, "copy ready for ${session.id} while system chooser is open")
                     } else {

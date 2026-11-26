@@ -2,4 +2,8 @@
 <paths>
     <!-- Temp share copies live in cacheDir/share/; authority registered in code -->
     <cache-path name="share" path="share/" />
+    <!-- Owner-requested debug logs live in filesDir/debug/ (share/export) -->
+    <files-path name="debug" path="debug/" />
+    <!-- Zipped log bundles land in the cache root -->
+    <cache-path name="cache" path="." />
 </paths>
