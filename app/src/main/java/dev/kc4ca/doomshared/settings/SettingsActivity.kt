@@ -159,11 +159,14 @@ private var firstRunShown = false
  *  sent at every SystemUI/resolver injection — in practice after each
  *  restart — so a 24h window keeps the card truthful between them. */
 // Live-hook trust window. History: 24h PROVED dishonest in the owner's
-// revocation test — a disabled module left the card green for a day. 10 min
-// matches reality: every injection path (SystemUI boot/restart, share
-// observer, resolver spawn) writes a heartbeat within seconds while the
-// module is enabled; anything older means the hook is NOT currently proven.
-private const val HOOK_LIVE_WINDOW_MS = 10L * 60 * 1000
+// revocation test — a disabled module left the card green for a day. But 10
+// minutes PROVED too strict in daily use: the owner resized the bubble in
+// settings, and with the last share older than 10 minutes the card read
+// "hook not connected" while the hook was live — the demo overlay does NOT
+// mint a new heartbeat (only a real module event does). 30 minutes keeps
+// the revocation test meaningful (Vector off + half an hour → red) without
+// false alarms inside one interactive sitting.
+private const val HOOK_LIVE_WINDOW_MS = 30L * 60 * 1000
 
 /**
  * Restart probe window (owner's LSPosed revocation test): the module pings
