@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Twemoji-style rounded Turkish flag -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="17dp"
+    android:viewportWidth="36"
+    android:viewportHeight="26">
+    <group>
+        <clip-path android:pathData="M4,0h28a4,4 0 0,1 4,4v18a4,4 0 0,1 -4,4h-28a4,4 0 0,1 -4,-4v-18a4,4 0 0,1 4,-4z" />
+        <!-- Turkish flag red -->
+        <path android:fillColor="#E30A17" android:pathData="M0,0h36v26h-36z" />
+        <!-- Outer white circle of crescent -->
+        <path android:fillColor="#FFFFFF" android:pathData="M14.2,13m-6.5,0a6.5,6.5 0 1,0 13,0a6.5,6.5 0 1,0 -13,0" />
+        <!-- Inner red cutout of crescent -->
+        <path android:fillColor="#E30A17" android:pathData="M15.8,13m-5.2,0a5.2,5.2 0 1,0 10.4,0a5.2,5.2 0 1,0 -10.4,0" />
+        <!-- 5-pointed star -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M21.0,13.0L23.5,12.2L23.5,9.6L25.0,11.7L27.5,10.9L26.0,13.0L27.5,15.1L25.0,14.3L23.5,16.4L23.5,13.8Z" />
+    </group>
+</vector>

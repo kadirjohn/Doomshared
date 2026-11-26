@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Twemoji-style rounded US flag -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="17dp"
+    android:viewportWidth="36"
+    android:viewportHeight="26">
+    <group>
+        <clip-path android:pathData="M4,0h28a4,4 0 0,1 4,4v18a4,4 0 0,1 -4,4h-28a4,4 0 0,1 -4,-4v-18a4,4 0 0,1 4,-4z" />
+        <!-- White base -->
+        <path android:fillColor="#EEEEEE" android:pathData="M0,0h36v26h-36z" />
+        <!-- 7 Red stripes -->
+        <path android:fillColor="#B22234" android:pathData="M0,0h36v2h-36z" />
+        <path android:fillColor="#B22234" android:pathData="M0,4h36v2h-36z" />
+        <path android:fillColor="#B22234" android:pathData="M0,8h36v2h-36z" />
+        <path android:fillColor="#B22234" android:pathData="M0,12h36v2h-36z" />
+        <path android:fillColor="#B22234" android:pathData="M0,16h36v2h-36z" />
+        <path android:fillColor="#B22234" android:pathData="M0,20h36v2h-36z" />
+        <path android:fillColor="#B22234" android:pathData="M0,24h36v2h-36z" />
+        <!-- Blue canton -->
+        <path android:fillColor="#3C3B6E" android:pathData="M0,0h17v14h-17z" />
+        <!-- Star dots (3x3 clean Twemoji grid) -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M2.5,2.5a0.85,0.85 0 1,0 1.7,0a0.85,0.85 0 1,0 -1.7,0z
+                              M6.5,2.5a0.85,0.85 0 1,0 1.7,0a0.85,0.85 0 1,0 -1.7,0z
+                              M10.5,2.5a0.85,0.85 0 1,0 1.7,0a0.85,0.85 0 1,0 -1.7,0z
+                              M14.0,2.5a0.85,0.85 0 1,0 1.7,0a0.85,0.85 0 1,0 -1.7,0z
+                              M4.5,5.2a0.85,0.85 0 1,0 1.7,0a0.85,0.85 0 1,0 -1.7,0z
+                              M8.5,5.2a0.85,0.85 0 1,0 1.7,0a0.85,0.85 0 1,0 -1.7,0z
+                              M12.5,5.2a0.85,0.85 0 1,0 1.7,0a0.85,0.85 0 1,0 -1.7,0z
+                              M2.5,8.0a0.85,0.85 0 1,0 1.7,0a0.85,0.85 0 1,0 -1.7,0z
+                              M6.5,8.0a0.85,0.85 0 1,0 1.7,0a0.85,0.85 0 1,0 -1.7,0z
+                              M10.5,8.0a0.85,0.85 0 1,0 1.7,0a0.85,0.85 0 1,0 -1.7,0z
+                              M14.0,8.0a0.85,0.85 0 1,0 1.7,0a0.85,0.85 0 1,0 -1.7,0z
+                              M4.5,10.8a0.85,0.85 0 1,0 1.7,0a0.85,0.85 0 1,0 -1.7,0z
+                              M8.5,10.8a0.85,0.85 0 1,0 1.7,0a0.85,0.85 0 1,0 -1.7,0z
+                              M12.5,10.8a0.85,0.85 0 1,0 1.7,0a0.85,0.85 0 1,0 -1.7,0z" />
+    </group>
+</vector>

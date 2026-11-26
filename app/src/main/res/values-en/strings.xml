@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Doomshared</string>
-    <string name="xposed_description">Cleans the source screenshot/screen-recording after it is shared</string>
+    <string name="xposed_description">Cleans the source screenshot or screen recording after sharing</string>
 
     <!-- Bubble -->
     <string name="bubble_hint">Hold to delete once you are done sharing</string>
@@ -16,59 +16,62 @@
     <string name="notif_channel_verify">Delete confirmation</string>
     <string name="notif_channel_watcher">Share watcher</string>
     <string name="watcher_notif_title">Doomshared (%1$s) active</string>
-    <string name="watcher_notif_text">Listening for screenshot and recording shares</string>
+    <string name="watcher_notif_text">Watching for shares</string>
     <string name="notif_verify_title">Share complete</string>
-    <string name="notif_verify_text">Tap to confirm deleting the source</string>
+    <string name="notif_verify_text">Tap to delete the source</string>
     <string name="notif_verify_action_delete">Delete</string>
     <string name="notif_verify_action_keep">Keep</string>
     <string name="notif_delete_done_title">Source deleted</string>
     <string name="notif_delete_failed_title">Delete failed</string>
-    <string name="notif_delete_failed_text">The source file was kept</string>
+    <string name="notif_delete_failed_text">Source kept</string>
 
     <!-- Settings -->
     <string name="settings_title">Doomshared</string>
     <string name="settings_subtitle">Source cleanup after sharing</string>
+    <string name="lang_en_short">EN</string>
+    <string name="lang_tr_short">TUR</string>
+    <string name="lang_switch_desc">Switch language</string>
 
-    <!-- Status card & Operation mode -->
+    <!-- Mode selector & status card -->
     <string name="settings_mode_section">Operation mode</string>
     <string name="mode_lsposed_label">LSPosed</string>
     <string name="mode_root_label">Root</string>
     <string name="mode_shizuku_label">Shizuku</string>
     <string name="status_pending_label">Pending</string>
-    <string name="status_pending_title">Hook not connected yet</string>
-    <string name="status_heartbeat_age">Module last signaled %1$s ago</string>
-    <string name="status_pending_text">Add the two apps below to the module scope in Vector, then restart SystemUI.</string>
+    <string name="status_pending_title">Hook not active</string>
+    <string name="status_heartbeat_age">Last signal %1$s ago</string>
+    <string name="status_pending_text">Enable both apps in your LSPosed scope, then restart SystemUI.</string>
     <string name="status_active_label">Active</string>
     <string name="status_active_title">Hook is running</string>
-    <string name="status_root_active_title">Root watcher is running</string>
-    <string name="status_root_pending_title">Waiting for Root access</string>
-    <string name="status_root_denied_text">Root (su) permission was denied. Grant access in KernelSU/Magisk and Doomshared will connect automatically when you return.</string>
-    <string name="status_root_connecting_text">Connecting Root watcher service…</string>
-    <string name="status_root_retry">Retry</string>
-    <string name="status_shizuku_active_title">Shizuku running (%1$s)</string>
+    <string name="status_root_active_title">Root mode active</string>
+    <string name="status_root_pending_title">Root permission required</string>
+    <string name="status_root_denied_text">Grant root access to Doomshared in your root manager.</string>
+    <string name="status_root_connecting_text">Starting root watcher…</string>
+    <string name="status_shizuku_active_title">Shizuku active (%1$s)</string>
     <string name="status_shizuku_not_installed_title">Shizuku not installed</string>
-    <string name="status_shizuku_not_installed_text">Install Shizuku and start it via Wireless Debugging for rootless zero-tap mode.</string>
-    <string name="status_shizuku_not_running_title">Shizuku service is stopped</string>
-    <string name="status_shizuku_not_running_text">Open the Shizuku app and start the service; Doomshared will attach automatically.</string>
+    <string name="status_shizuku_not_installed_text">Install and start Shizuku to use rootless mode.</string>
+    <string name="status_shizuku_not_running_title">Shizuku is stopped</string>
+    <string name="status_shizuku_not_running_text">Open Shizuku and start the service.</string>
     <string name="status_shizuku_perm_title">Shizuku permission required</string>
-    <string name="status_shizuku_perm_text">Allow Doomshared in Shizuku to observe share events without root.</string>
-    <string name="status_shizuku_connecting_title">Connecting to Shizuku…</string>
-    <string name="status_shizuku_connecting_text">Starting Shizuku UserService…</string>
-    <string name="status_shizuku_grant_btn">Grant Shizuku permission</string>
+    <string name="status_shizuku_perm_text">Allow Doomshared in Shizuku to watch share events.</string>
+    <string name="status_shizuku_connecting_title">Starting Shizuku…</string>
+    <string name="status_shizuku_connecting_text">Preparing Shizuku service…</string>
+    <string name="status_shizuku_grant_btn">Grant permission</string>
     <string name="status_shizuku_open_btn">Open Shizuku</string>
     <string name="settings_restart_systemui">Restart SystemUI</string>
-    <string name="settings_restart_dialog_text">SystemUI and IntentResolver will restart. The screen refreshes for a moment; no unsaved data is affected.</string>
-    <string name="settings_restart_ok">SystemUI restarted — the module reloads fresh</string>
+    <string name="settings_restart_dialog_text">SystemUI and IntentResolver will restart. The screen refreshes briefly.</string>
+    <string name="settings_restart_ok">SystemUI restarted</string>
     <string name="settings_restart_failed">Restart failed: %1$s</string>
 
     <!-- First-run checks -->
-    <string name="root_missing_title">Root access not found</string>
-    <string name="root_missing_text">The module is active on the Vector/LSPosed side. Restarting SystemUI needs KernelSU/Magisk root access; accept the su prompt or use the restart button later.</string>
+    <string name="root_missing_title">Root permission missing</string>
+    <string name="root_missing_text">Grant root access in your root manager to restart SystemUI.</string>
 
     <!-- Manual mode -->
     <string name="settings_manuel_section">Manual mode</string>
     <string name="settings_enable_bubble">Delete bubble</string>
-    <string name="settings_enable_bubble_sub">Show the delete key when a screenshot is shared</string>
+    <string name="settings_enable_bubble_sub">Show the delete button after sharing</string>
+    <string name="settings_enable_bubble_disabled_by_auto">Disabled while full auto mode is active</string>
 
     <!-- Timing -->
     <string name="settings_timing_section">Timing</string>
@@ -83,11 +86,13 @@
 
     <!-- Auto mode -->
     <string name="settings_auto_section">Auto mode</string>
-    <string name="settings_auto_screenshot">Auto-delete screenshots after sharing</string>
-    <string name="settings_auto_video">Auto-delete screen recordings after sharing</string>
+    <string name="settings_auto_screenshot">Auto-delete screenshots</string>
+    <string name="settings_auto_video">Auto-delete screen recordings</string>
+    <string name="settings_full_auto_title">Rely on full auto mode</string>
+    <string name="settings_full_auto_sub">Hide the delete button and rely solely on automatic deletion</string>
     <string name="settings_auto_dialog_title">Turn on auto-delete?</string>
-    <string name="settings_auto_dialog_text_shot">Screenshots will be deleted automatically after they are shared.</string>
-    <string name="settings_auto_dialog_text_video">Screen recordings will be deleted automatically after they are shared.</string>
+    <string name="settings_auto_dialog_text_shot">Screenshots will be deleted automatically after sharing.</string>
+    <string name="settings_auto_dialog_text_video">Screen recordings will be deleted automatically after sharing.</string>
     <string name="settings_auto_dialog_cancel">Cancel</string>
     <string name="settings_auto_dialog_enable">Turn on</string>
 
@@ -109,17 +114,17 @@
     <string name="settings_module_scope_hint_systemui">SystemUI</string>
     <string name="settings_module_scope_hint_intentresolver">IntentResolver</string>
 
-    <!-- Debug logs (owner request) -->
+    <!-- Debug logs -->
     <string name="settings_debug_section">Logs</string>
     <string name="settings_debug_entry_count">%1$d logs · latest: %2$s</string>
-    <string name="settings_debug_none_yet">No logs yet — open the page</string>
+    <string name="settings_debug_none_yet">No logs yet</string>
     <string name="debug_page_title">Debug logs</string>
     <string name="debug_max_files_title">Max saved logs</string>
     <string name="debug_select_all">Select all</string>
     <string name="debug_deselect_all">Deselect all</string>
     <string name="debug_zip_share">Share zip</string>
     <string name="debug_zipping">Archiving…</string>
-    <string name="debug_zip_ready">Zip ready — share sheet opened</string>
+    <string name="debug_zip_ready">Zip ready</string>
     <string name="debug_share_failed">Could not start sharing</string>
-    <string name="debug_empty">No logs yet. Each screenshot share records ~30 seconds of logs; force-close stacks land here too.</string>
+    <string name="debug_empty">No logs yet. Share logs will appear here.</string>
 </resources>

@@ -45,7 +45,12 @@ import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.ZoomOutMap
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -100,6 +105,10 @@ import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
 
 class SettingsActivity : ComponentActivity() {
+
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(AppLocale.wrap(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -233,7 +242,8 @@ fun SettingsScreen() {
 
     // ---------------------------------------------------- state
     var captureMode by remember { mutableStateOf(prefs.captureMode) }
-    var bubbleMode by remember { mutableStateOf(prefs.bubbleManualMode) }
+    var fullAutoMode by remember { mutableStateOf(prefs.fullAutoMode) }
+    var bubbleMode by remember { mutableStateOf(if (prefs.fullAutoMode) false else prefs.bubbleManualMode) }
     var autoScreens by remember { mutableStateOf(prefs.autoScreenshots) }
     var autoVideo by remember { mutableStateOf(prefs.autoRecordings) }
     var holdMs by remember { mutableStateOf(prefs.holdThresholdMs.toFloat()) }
@@ -351,6 +361,7 @@ fun SettingsScreen() {
                             )
                         }
                     }
+                    LanguagePillAction()
                 },
             )
         },
@@ -403,8 +414,12 @@ fun SettingsScreen() {
                 ToggleRow(
                     icon = Icons.Rounded.TouchApp,
                     title = stringResource(R.string.settings_enable_bubble),
-                    subtitle = stringResource(R.string.settings_enable_bubble_sub),
-                    checked = bubbleMode,
+                    subtitle = stringResource(
+                        if (fullAutoMode) R.string.settings_enable_bubble_disabled_by_auto
+                        else R.string.settings_enable_bubble_sub,
+                    ),
+                    checked = if (fullAutoMode) false else bubbleMode,
+                    enabled = !fullAutoMode,
                     onChecked = { v ->
                         bubbleMode = v
                         prefs.bubbleManualMode = v
@@ -513,18 +528,42 @@ fun SettingsScreen() {
                     isGroupFirst = false,
                     isGroupLast = false,
                 )
-                // Owner request: copy-keep lives UNDER auto mode where it
-                // belongs mentally — it is the receiver's safety window.
+                // Copy-keep lives under Auto mode where it belongs mentally.
                 SegmentedItem(
                     ctx,
                     icon = Icons.Rounded.HourglassTop,
                     title = stringResource(R.string.settings_copy_keep),
                     options = COPY_KEEP_OPTIONS,
                     selectedMs = copyKeepMs,
+                    isGroupLast = false,
                     onSelect = { ms ->
                         copyKeepMs = ms
                         prefs.copyKeepMs = ms
                     },
+                )
+                ToggleRow(
+                    icon = Icons.Rounded.VisibilityOff,
+                    iconError = true,
+                    title = stringResource(R.string.settings_full_auto_title),
+                    subtitle = stringResource(R.string.settings_full_auto_sub),
+                    checked = fullAutoMode,
+                    onChecked = { enabled ->
+                        if (enabled) {
+                            prefs.bubbleBeforeFullAuto = bubbleMode
+                            fullAutoMode = true
+                            prefs.fullAutoMode = true
+                            bubbleMode = false
+                            prefs.bubbleManualMode = false
+                        } else {
+                            fullAutoMode = false
+                            prefs.fullAutoMode = false
+                            val restored = prefs.bubbleBeforeFullAuto
+                            bubbleMode = restored
+                            prefs.bubbleManualMode = restored
+                        }
+                    },
+                    isGroupFirst = false,
+                    isGroupLast = true,
                 )
             }
 
@@ -639,6 +678,88 @@ fun SettingsScreen() {
             },
             onDismiss = { pendingAutoVideo = false },
         )
+    }
+}
+
+@Composable
+fun LanguagePillAction() {
+    val ctx = LocalContext.current
+    val currentTag = remember(ctx.resources.configuration) { AppLocale.currentTag(ctx) }
+    val isTr = currentTag == AppLocale.TAG_TR
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Box(Modifier.padding(end = 8.dp)) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(50),
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .clickable { menuOpen = true },
+        ) {
+            Row(
+                Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    painter = painterResource(if (isTr) R.drawable.ic_flag_tr else R.drawable.ic_flag_us),
+                    contentDescription = stringResource(R.string.lang_switch_desc),
+                    tint = Color.Unspecified,
+                    modifier = Modifier.size(width = 20.dp, height = 14.dp),
+                )
+                Text(
+                    stringResource(if (isTr) R.string.lang_tr_short else R.string.lang_en_short),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = menuOpen,
+            onDismissRequest = { menuOpen = false },
+            shape = RoundedCornerShape(16.dp),
+        ) {
+            listOf(
+                Triple(AppLocale.TAG_EN, R.drawable.ic_flag_us, R.string.lang_en_short),
+                Triple(AppLocale.TAG_TR, R.drawable.ic_flag_tr, R.string.lang_tr_short),
+            ).forEach { (tag, flagRes, labelRes) ->
+                val selected = currentTag == tag
+                DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            painter = painterResource(flagRes),
+                            contentDescription = null,
+                            tint = Color.Unspecified,
+                            modifier = Modifier.size(width = 22.dp, height = 16.dp),
+                        )
+                    },
+                    text = {
+                        Text(
+                            stringResource(labelRes),
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    },
+                    trailingIcon = if (selected) {
+                        {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else null,
+                    onClick = {
+                        menuOpen = false
+                        if (!selected) {
+                            (ctx as? Activity)?.let { AppLocale.apply(it, tag) }
+                        }
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -911,7 +1032,7 @@ fun Section(title: String, content: @Composable () -> Unit) {
     }
 }
 
-/** Android-16-style grouped row: 24dp outer corners, 4dp inner, 2dp gaps. */
+/** Android-16-style grouped row: 24dp outer corners, 4dp inner, 2dp gaps, smoothly animated. */
 @Composable
 fun Item(
     icon: ImageVector,
@@ -920,14 +1041,25 @@ fun Item(
     modifier: Modifier = Modifier,
     iconError: Boolean = false,
     column: Boolean = false,
+    enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     trail: (@Composable () -> Unit)? = null,
     content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
 ) {
-    val topShape = if (isGroupFirst) 24.dp else 4.dp
-    val bottomShape = if (isGroupLast) 24.dp else 4.dp
-    val shape = RoundedCornerShape(topStart = topShape, topEnd = topShape,
-        bottomStart = bottomShape, bottomEnd = bottomShape)
+    val topShape by animateDpAsState(
+        targetValue = if (isGroupFirst) 24.dp else 4.dp,
+        animationSpec = tween(220),
+        label = "itemTopCorner",
+    )
+    val bottomShape by animateDpAsState(
+        targetValue = if (isGroupLast) 24.dp else 4.dp,
+        animationSpec = tween(220),
+        label = "itemBottomCorner",
+    )
+    val shape = RoundedCornerShape(
+        topStart = topShape, topEnd = topShape,
+        bottomStart = bottomShape, bottomEnd = bottomShape,
+    )
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = shape,
@@ -935,14 +1067,12 @@ fun Item(
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .then(if (isGroupFirst) Modifier else Modifier.padding(top = 2.dp))
-            // Clip BEFORE clickable so the ripple inherits the row's rounded
-            // shape (owner caught the hard rectangle ripple on the squircle
-            // permission rows — the unclipped clickable drew square bounds).
             .clip(shape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+            .then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier),
     ) {
+        val contentAlpha = if (enabled) 1f else 0.45f
         if (column) {
-            Column(Modifier.padding(16.dp)) {
+            Column(Modifier.padding(16.dp).alpha(contentAlpha)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -956,7 +1086,7 @@ fun Item(
             }
         } else {
             Row(
-                Modifier.padding(16.dp),
+                Modifier.padding(16.dp).alpha(contentAlpha),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -1000,10 +1130,16 @@ fun ToggleRow(
     isGroupFirst: Boolean,
     isGroupLast: Boolean,
     iconError: Boolean = false,
+    enabled: Boolean = true,
     subtitle: String? = null,
 ) {
-    Item(icon = icon, iconError = iconError, isGroupFirst = isGroupFirst,
-        isGroupLast = isGroupLast) {
+    Item(
+        icon = icon,
+        iconError = iconError,
+        isGroupFirst = isGroupFirst,
+        isGroupLast = isGroupLast,
+        enabled = enabled,
+    ) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             if (subtitle != null) {
@@ -1016,6 +1152,7 @@ fun ToggleRow(
         }
         Switch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = onChecked,
             thumbContent = if (checked) {
                 { Icon(Icons.Rounded.Check, null, Modifier.size(16.dp)) }
@@ -1082,13 +1219,14 @@ fun SegmentedItem(
     title: String,
     options: LongArray,
     selectedMs: Long,
+    isGroupLast: Boolean = true,
     onSelect: (Long) -> Unit,
 ) {
     val lastIndex = options.size - 1
     Item(
         icon = icon,
         isGroupFirst = false,
-        isGroupLast = true,
+        isGroupLast = isGroupLast,
         column = true,
         trail = {
             // The 4-option group fills the row width below the title (A6).
@@ -1213,8 +1351,8 @@ fun PermissionsSection(
                 animationSpec = tween(220),
             ) + androidx.compose.animation.fadeIn(tween(220)),
             exit = androidx.compose.animation.shrinkVertically(
-                animationSpec = tween(200),
-            ) + androidx.compose.animation.fadeOut(tween(160)),
+                animationSpec = tween(220),
+            ) + androidx.compose.animation.fadeOut(tween(180)),
         ) {
             Column {
                 perms.forEachIndexed { i, p ->

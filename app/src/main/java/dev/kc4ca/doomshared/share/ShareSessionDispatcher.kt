@@ -125,8 +125,8 @@ object ShareSessionDispatcher {
 
         runOnMain {
             when {
-                // Manual mode: the confirm bubble takes it from here.
-                prefs.bubbleManualMode -> BubbleController.show(appContext, sessionId)
+                // Manual mode (never shown when fullAutoMode is enabled).
+                !prefs.fullAutoMode && prefs.bubbleManualMode -> BubbleController.show(appContext, sessionId)
 
                 // Auto mode — screenshots: requires copyServed (B1 safety gate).
                 accepted.copyServed &&

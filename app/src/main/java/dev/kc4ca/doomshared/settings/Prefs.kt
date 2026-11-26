@@ -85,6 +85,21 @@ class Prefs private constructor(ctx: Context) {
             .coerceIn(5, 200)
         set(v) = sp.edit().putInt(KEY_DEBUG_MAX_FILES, v.coerceIn(5, 200)).apply()
 
+    /** Rely on full auto mode: hides and disables the manual Delete bubble. */
+    var fullAutoMode: Boolean
+        get() = sp.getBoolean(KEY_FULL_AUTO_MODE, false)
+        set(v) = sp.edit().putBoolean(KEY_FULL_AUTO_MODE, v).apply()
+
+    /** Remembers manual Delete bubble state before fullAutoMode forced it off. */
+    var bubbleBeforeFullAuto: Boolean
+        get() = sp.getBoolean(KEY_BUBBLE_BEFORE_FULL_AUTO, true)
+        set(v) = sp.edit().putBoolean(KEY_BUBBLE_BEFORE_FULL_AUTO, v).apply()
+
+    /** Saved per-app language tag ("en" | "tr" | "") for API 31–32 fallback. */
+    var appLocale: String
+        get() = sp.getString(KEY_APP_LOCALE, "") ?: ""
+        set(v) = sp.edit().putString(KEY_APP_LOCALE, v).apply()
+
     companion object {
         /** MUST match the name the module opens with getRemotePreferences. */
         const val FILE_NAME = "doomshared_remote"
@@ -101,6 +116,9 @@ class Prefs private constructor(ctx: Context) {
         const val KEY_ICON_SCALE = "icon_scale_percent"
         const val KEY_CAPTURE_MODE = "capture_mode"
         const val KEY_DEBUG_MAX_FILES = "debug_max_files"
+        const val KEY_FULL_AUTO_MODE = "full_auto_mode"
+        const val KEY_BUBBLE_BEFORE_FULL_AUTO = "bubble_before_full_auto"
+        const val KEY_APP_LOCALE = "app_locale"
 
         @Volatile private var instance: Prefs? = null
 

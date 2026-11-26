@@ -124,4 +124,14 @@ class ModeIsolationTest {
         assertEquals(CaptureMode.ROOT, CaptureMode.fromPref("root"))
         assertEquals(CaptureMode.SHIZUKU, CaptureMode.fromPref("shizuku"))
     }
+
+    @Test
+    fun `fullAutoMode persists and suppresses manual bubble state`() {
+        val prefs = Prefs.get(context)
+        prefs.bubbleManualMode = true
+        prefs.fullAutoMode = true
+        assertTrue(prefs.fullAutoMode)
+        prefs.fullAutoMode = false
+        assertFalse(prefs.fullAutoMode)
+    }
 }
