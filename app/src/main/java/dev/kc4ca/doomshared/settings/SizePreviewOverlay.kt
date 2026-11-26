@@ -13,6 +13,7 @@ import android.view.animation.PathInterpolator
 import dev.kc4ca.doomshared.bubble.HoldPanelView
 import dev.kc4ca.doomshared.bubble.PanelState
 import kotlin.math.abs
+import kotlin.math.pow
 
 /**
  * Settings size-preview (redesign A7 + owner's demo request): the app's OWN
@@ -361,16 +362,28 @@ object SizePreviewOverlay {
     // ------------------------------------------------------------- physics
 
     /**
-     * Release inertia — the REAL bubble's startPhysics feel (v0.2): velocity
-     * decays x0.92 per 16ms tick, bounces off the screen edges with -0.35
-     * restitution, then hands off to the same settle() rule.
+     * Release inertia — now the REAL bubble's Choreographer physics 1:1
+     * (owner's demo rule): frame-clock steps at display vsync (120Hz renders
+     * 120 steps/s), dt-aware decay (0.92^frames keeps the glide identical on
+     * any refresh rate), the same -0.35 edge bounce, and the same mid-glide
+     * edge snap — crossing INTO the morph band with outward velocity docks
+     * smoothly instead of bouncing away.
      */
     private fun startPhysics(panel: HoldPanelView) {
         stopAnim()
+        lastPhysicsUptime = android.os.SystemClock.uptimeMillis()
         animRunnable = object : Runnable {
             override fun run() {
-                vx *= 0.92f
-                vy *= 0.92f
+                val now = android.os.SystemClock.uptimeMillis()
+                val frames = ((now - lastPhysicsUptime).coerceAtLeast(1L))
+                    .toFloat() / (1_000f / 120f).coerceAtLeast(1f) // ~120fps steps
+                lastPhysicsUptime = now
+
+                // Per-step decay keeps the settle curve refresh-rate
+                // independent (0.92 was per-16ms; scales for the real dt).
+                val decay = 0.92.pow(frames.toDouble()).toFloat().coerceAtMost(0.95f)
+                vx *= decay
+                vy *= decay
 
                 val p = panel.layoutParams as? WindowManager.LayoutParams ?: return
                 val dm = panel.resources.displayMetrics
@@ -380,7 +393,7 @@ object SizePreviewOverlay {
                 // Horizontal bounce off the morph boundary (flush center) —
                 // the shape squeezes to a pill for an instant and bounces
                 // out, exactly like the real bubble.
-                var nc = demoCenterX + vx
+                var nc = demoCenterX + vx * frames
                 if (nc <= flush) {
                     nc = flush
                     if (vx < 0) vx *= -0.35f
@@ -390,7 +403,7 @@ object SizePreviewOverlay {
                 }
 
                 val yMax = bottomLimit(panel)
-                var ny = p.y + vy.toInt()
+                var ny = (p.y + vy * frames).toInt()
                 if (ny <= 0) {
                     ny = 0
                     if (vy < 0) vy *= -0.35f
@@ -401,15 +414,37 @@ object SizePreviewOverlay {
                 p.y = ny
                 updatePlacement(panel, nc)
 
+                // Mid-glide edge snap (same as the real bubble): crossing
+                // INTO the morph band with outward (away-from-dock) velocity
+                // docks smoothly instead of bouncing away.
+                val dLeft = demoCenterX
+                val dRight = w - demoCenterX
+                val inBand = dLeft < flush + panel.pillWidthPx ||
+                    dRight < flush + panel.pillWidthPx
+                if (inBand && (vx < 0f == !currentBasisLeft || vx > 0f == currentBasisLeft) &&
+                    abs(vx) > 1.2f * density
+                ) {
+                    animRunnable = null
+                    animateDock(panel, toLeft = vx < 0f)
+                    return
+                }
+
                 if (abs(vx) > 0.4f || abs(vy) > 0.4f) {
-                    handler.postDelayed(this, 16)
+                    android.view.Choreographer.getInstance().postFrameCallback { run() }
                 } else {
                     animRunnable = null
                     settle(panel)
                 }
             }
-        }.also { handler.postDelayed(it, 16) }
+        }.also { r ->
+            android.view.Choreographer.getInstance().postFrameCallback {
+                if (animRunnable === r) r.run()
+            }
+        }
     }
+
+    /** Timestamp of the last physics step (dt-aware decay). */
+    private var lastPhysicsUptime = 0L
 
     private fun settle(panel: HoldPanelView) {
         if (panel.morphT >= 0.999f) {
