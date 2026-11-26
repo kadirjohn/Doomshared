@@ -176,4 +176,105 @@ class ShareStreamTrackerTest {
         assertTrue(resolved[0].isVideo)
         assertEquals("content://0@media/external_primary/video/media/13087", resolved[0].uri)
     }
+
+    @Test
+    fun `resolves Telegram singleTask share when wm_new_intent logs ACTION_MAIN`() {
+        var now = 60_000L
+        // Chooser holds #13154; baseline has unrelated old WhatsApp grant.
+        var grants = listOf(
+            grant("content://media/external/images/media/13154", "com.android.intentresolver"),
+            grant("content://media/external/images/media/12000", "com.whatsapp"),
+        )
+        val resolved = mutableListOf<ShareStreamTracker.ResolvedShare>()
+
+        val tracker = ShareStreamTracker(
+            snapshotGrants = { grants },
+            isSystemUiOwnedMedia = { false },
+            onShareResolved = { resolved += it },
+            clock = { now },
+            sleepMs = {},
+            idGenerator = { "sid-tg" },
+        )
+
+        tracker.onEvent(EventsLogParser.Event.ChooserCreated(0, "19412114", "com.android.intentresolver"))
+        tracker.onEvent(EventsLogParser.Event.ChooserMime("image/png"))
+        tracker.onEvent(EventsLogParser.Event.ActivityCaller("com.android.intentresolver", "com.android.systemui"))
+
+        now += 1_200
+        // Telegram receives grant for #13154, while wm_new_intent logs ACTION_MAIN!
+        grants = listOf(
+            grant("content://media/external/images/media/12000", "com.whatsapp"),
+            grant("content://media/external/images/media/13154", "desu.inugram"),
+        )
+        tracker.onEvent(
+            EventsLogParser.Event.ActivityLaunched(0, "desu.inugram", "android.intent.action.MAIN"),
+        )
+        tracker.onEvent(EventsLogParser.Event.ActivityFinished("19412114", "com.android.intentresolver"))
+
+        assertEquals(1, resolved.size)
+        assertEquals("sid-tg", resolved[0].sessionId)
+        assertEquals("desu.inugram", resolved[0].targetPackage)
+        assertEquals("content://media/external/images/media/13154", resolved[0].uri)
+        assertEquals("image/png", resolved[0].mimeType)
+    }
+
+    @Test
+    fun `unrelated ACTION_MAIN switch without grant does NOT trigger on cancel`() {
+        var now = 70_000L
+        val grants = listOf(
+            grant("content://media/external/images/media/13155", "com.android.intentresolver"),
+        )
+        val resolved = mutableListOf<ShareStreamTracker.ResolvedShare>()
+
+        val tracker = ShareStreamTracker(
+            snapshotGrants = { grants },
+            isSystemUiOwnedMedia = { true },
+            onShareResolved = { resolved += it },
+            clock = { now },
+            sleepMs = {},
+        )
+
+        tracker.onEvent(EventsLogParser.Event.ChooserCreated(0, "tokC", "com.android.intentresolver"))
+        tracker.onEvent(EventsLogParser.Event.ActivityCaller("com.android.intentresolver", "com.android.systemui"))
+
+        now += 500
+        // User presses Home/recents to launcher (ACTION_MAIN), launcher has NO URI grant.
+        tracker.onEvent(
+            EventsLogParser.Event.ActivityLaunched(0, "com.android.launcher3", "android.intent.action.MAIN"),
+        )
+        tracker.onEvent(EventsLogParser.Event.ActivityFinished("tokC", "com.android.intentresolver"))
+
+        assertTrue(resolved.isEmpty())
+    }
+
+    @Test
+    fun `ACTION_EDIT launch from chooser does NOT trigger deletion`() {
+        var now = 80_000L
+        var grants = listOf(
+            grant("content://media/external/images/media/13156", "com.android.intentresolver"),
+        )
+        val resolved = mutableListOf<ShareStreamTracker.ResolvedShare>()
+
+        val tracker = ShareStreamTracker(
+            snapshotGrants = { grants },
+            isSystemUiOwnedMedia = { true },
+            onShareResolved = { resolved += it },
+            clock = { now },
+            sleepMs = {},
+        )
+
+        tracker.onEvent(EventsLogParser.Event.ChooserCreated(0, "tokE", "com.android.intentresolver"))
+        tracker.onEvent(EventsLogParser.Event.ActivityCaller("com.android.intentresolver", "com.android.systemui"))
+
+        now += 300
+        grants = listOf(
+            grant("content://media/external/images/media/13156", "com.google.android.markup"),
+        )
+        tracker.onEvent(
+            EventsLogParser.Event.ActivityLaunched(0, "com.google.android.markup", EventsLogParser.ACTION_EDIT),
+        )
+        tracker.onEvent(EventsLogParser.Event.ActivityFinished("tokE", "com.android.intentresolver"))
+
+        assertTrue(resolved.isEmpty())
+    }
 }

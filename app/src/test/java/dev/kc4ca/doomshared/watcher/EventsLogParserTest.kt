@@ -85,6 +85,33 @@ class EventsLogParserTest {
     }
 
     @Test
+    fun `parses Telegram singleTask wm_new_intent with ACTION_MAIN as ActivityLaunched`() {
+        val line = "11-26 20:18:45.772  3247  3309 I wm_new_intent: " +
+            "[0,4243694,1230,desu.inugram/org.telegram.messenger.DefaultIcon," +
+            "android.intent.action.MAIN,NULL,NULL,270532608]"
+
+        assertEquals(
+            EventsLogParser.Event.ActivityLaunched(
+                userId = 0,
+                targetPkg = "desu.inugram",
+                action = "android.intent.action.MAIN",
+            ),
+            EventsLogParser.parseLine(line),
+        )
+    }
+
+    @Test
+    fun `parses sysui_multi_action chooser mime hint`() {
+        val line = "11-26 20:18:44.572 18805 18805 I sysui_multi_action: " +
+            "[757,453,758,4,806,android.intent.action.SEND:image/png:]"
+
+        assertEquals(
+            EventsLogParser.Event.ChooserMime("image/png"),
+            EventsLogParser.parseLine(line),
+        )
+    }
+
+    @Test
     fun `parses wm_finish_activity`() {
         val line = "11-26 17:54:54.546  3247  4489 I wm_finish_activity: " +
             "[0,253435447,1175,com.android.intentresolver/.ChooserActivityLauncher,app-request]"

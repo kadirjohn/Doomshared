@@ -18,7 +18,12 @@ object EventsLogParser {
             val componentPkg: String,
         ) : Event
 
-        /** A target activity received ACTION_SEND for media content. */
+        /** Chooser metrics event carrying the inner share MIME (e.g. `ACTION_SEND:image/png:`). */
+        data class ChooserMime(
+            val mimeType: String,
+        ) : Event
+
+        /** A target activity received explicit ACTION_SEND for media content. */
         data class SendCreated(
             val userId: Int,
             val token: String,
@@ -27,13 +32,24 @@ object EventsLogParser {
             val dataPrefix: String,
         ) : Event
 
+        /**
+         * Another activity was created or received `wm_new_intent` (e.g.
+         * singleTask targets like Telegram where `wm_new_intent` logs the
+         * existing task's `ACTION_MAIN` instead of `ACTION_SEND`, or `ACTION_EDIT`).
+         */
+        data class ActivityLaunched(
+            val userId: Int,
+            val targetPkg: String,
+            val action: String,
+        ) : Event
+
         /** SystemUI metrics event carrying launched package (806) and caller (904). */
         data class ActivityCaller(
             val launchedPkg: String,
             val callerPkg: String,
         ) : Event
 
-        /** An activity finished (used to detect chooser cancellation). */
+        /** An activity finished (used to detect chooser handoff or cancellation). */
         data class ActivityFinished(
             val token: String,
             val componentPkg: String,
@@ -42,6 +58,8 @@ object EventsLogParser {
 
     private const val ACTION_CHOOSER = "android.intent.action.CHOOSER"
     private const val ACTION_SEND = "android.intent.action.SEND"
+    const val ACTION_EDIT = "android.intent.action.EDIT"
+    private const val SEND_MIME_PREFIX = "android.intent.action.SEND:"
 
     fun parseLine(line: String): Event? {
         return when {
@@ -56,10 +74,7 @@ object EventsLogParser {
     /**
      * Format:
      *   wm_create_activity: [userId,token,taskId,component,action,mime,uri,flags]
-     * Example (chooser):
-     *   wm_create_activity: [0,253435447,1175,com.android.intentresolver/.ChooserActivityLauncher,android.intent.action.CHOOSER,NULL,NULL,276856835]
-     * Example (target):
-     *   wm_create_activity: [0,114382263,1176,com.openai.chatgpt/.MainActivity,android.intent.action.SEND,image/png,content://media/...,453509123]
+     *   wm_new_intent:      [userId,token,taskId,component,action,mime,uri,flags]
      */
     private fun parseActivityLaunch(line: String, tag: String): Event? {
         val fields = extractBracketFields(line, tag) ?: return null
@@ -81,8 +96,6 @@ object EventsLogParser {
             )
             ACTION_SEND -> {
                 if (!mime.startsWith("image/") && !mime.startsWith("video/")) return null
-                // AOSP logs `content://media/...` (or `NULL` on some targets
-                // that carry the stream strictly in EXTRA_STREAM/ClipData).
                 if (data != "NULL" && !data.startsWith("content://")) return null
                 Event.SendCreated(
                     userId = userId,
@@ -92,7 +105,11 @@ object EventsLogParser {
                     dataPrefix = if (data == "NULL") "" else data,
                 )
             }
-            else -> null
+            else -> Event.ActivityLaunched(
+                userId = userId,
+                targetPkg = pkg,
+                action = action,
+            )
         }
     }
 
@@ -111,23 +128,32 @@ object EventsLogParser {
     /**
      * Format:
      *   sysui_multi_action: [k1,v1,k2,v2,...]
-     * Key 806 = PACKAGE_NAME (launched), Key 904 = FIELD_CALLING_PACKAGE_NAME.
+     * - Key 806 = PACKAGE_NAME (or `android.intent.action.SEND:<mime>:` for chooser metric 453)
+     * - Key 904 = FIELD_CALLING_PACKAGE_NAME
      */
-    private fun parseSysuiMultiAction(line: String): Event.ActivityCaller? {
+    private fun parseSysuiMultiAction(line: String): Event? {
         val fields = extractBracketFields(line, "sysui_multi_action:") ?: return null
         if (fields.size < 4 || fields.size % 2 != 0) return null
 
-        var launchedPkg: String? = null
+        var field806: String? = null
         var callerPkg: String? = null
         var i = 0
         while (i + 1 < fields.size) {
             when (fields[i]) {
-                "806" -> launchedPkg = fields[i + 1]
+                "806" -> field806 = fields[i + 1]
                 "904" -> callerPkg = fields[i + 1]
             }
             i += 2
         }
-        val launched = launchedPkg?.takeIf { it.contains('.') && !it.contains(':') } ?: return null
+
+        if (field806 != null && field806.startsWith(SEND_MIME_PREFIX)) {
+            val mime = field806.removePrefix(SEND_MIME_PREFIX).substringBefore(':').trim()
+            if (mime.startsWith("image/") || mime.startsWith("video/")) {
+                return Event.ChooserMime(mimeType = mime)
+            }
+        }
+
+        val launched = field806?.takeIf { it.contains('.') && !it.contains(':') } ?: return null
         val caller = callerPkg?.takeIf { it.contains('.') } ?: return null
         return Event.ActivityCaller(launchedPkg = launched, callerPkg = caller)
     }
