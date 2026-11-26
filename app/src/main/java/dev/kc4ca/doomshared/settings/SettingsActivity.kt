@@ -313,6 +313,13 @@ fun SettingsScreen() {
 
     fun restart() {
         showRestartDialog = false
+        // Owner-requested: restart attempts get their own debug-log window —
+        // the restart→ping race (probe sometimes misses the fresh heartbeat)
+        // becomes inspectable after the fact, like share sessions are.
+        dev.kc4ca.doomshared.debug.DebugLog.beginSession(
+            ctx,
+            "restart-" + System.currentTimeMillis(),
+        )
         restartSystemUi(ctx) { busy, msg ->
             restartBusy = busy
             msg?.let { showSnack(it) }
@@ -1168,6 +1175,10 @@ private fun restartSystemUi(
     onResult(true, null)
     Thread {
         val result = runCatching {
+            android.util.Log.i(
+                "Doomshared.Restart",
+                "restart requested: killing systemui + intentresolver",
+            )
             // Kill both processes pointed by one shell line; exit code comes
             // from the shell — a missing process is not an error for us.
             val p = ProcessBuilder(
@@ -1178,6 +1189,10 @@ private fun restartSystemUi(
                 .start()
             val out = p.inputStream.bufferedReader().readText().trim()
             p.waitFor()
+            android.util.Log.i(
+                "Doomshared.Restart",
+                "restart shell finished: exit=${p.exitValue()} out='$out'",
+            )
             when {
                 p.exitValue() == 0 -> ctx.getString(R.string.settings_restart_ok)
                 else -> ctx.getString(
@@ -1185,6 +1200,10 @@ private fun restartSystemUi(
                 )
             }
         }.getOrElse { t ->
+            android.util.Log.w(
+                "Doomshared.Restart",
+                "restart failed: ${t.message}",
+            )
             ctx.getString(R.string.settings_restart_failed, t.message ?: t.javaClass.simpleName)
         }
         android.os.Handler(android.os.Looper.getMainLooper()).post {
