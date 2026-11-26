@@ -77,7 +77,7 @@
     <string name="settings_timing_section">Timing</string>
     <string name="settings_hold_threshold">Hold threshold</string>
     <string name="settings_bubble_timeout">Bubble duration</string>
-    <string name="settings_copy_keep">Keep share copy for</string>
+    <string name="settings_copy_keep">Auto-delete delay</string>
 
     <!-- Appearance size -->
     <string name="settings_size_section">Appearance size</string>
@@ -110,7 +110,7 @@
     <string name="unit_ms">%1$d ms</string>
     <string name="unit_seconds">%1$d s</string>
     <string name="unit_minutes">%1$d min</string>
-    <string name="copy_keep_off">Off</string>
+    <string name="copy_keep_off">Instant</string>
     <string name="settings_module_scope_hint_systemui">SystemUI</string>
     <string name="settings_module_scope_hint_intentresolver">IntentResolver</string>
 
@@ -119,6 +119,10 @@
     <string name="settings_debug_entry_count">%1$d logs · latest: %2$s</string>
     <string name="settings_debug_none_yet">No logs yet</string>
     <string name="debug_page_title">Debug logs</string>
+    <string name="debug_enable_logging_title">Record logs</string>
+    <string name="debug_enable_logging_sub">Save debug logs during shares</string>
+    <string name="debug_state_on">On</string>
+    <string name="debug_state_off">Off</string>
     <string name="debug_max_files_title">Max saved logs</string>
     <string name="debug_select_all">Select all</string>
     <string name="debug_deselect_all">Deselect all</string>

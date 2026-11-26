@@ -37,23 +37,29 @@ class TargetOpenedReceiverTest {
 
     @Before
     fun setUp() {
+        ShareSessionDispatcher.cancelPendingAutoDeletesForTest()
         SessionRepository.clearForTesting()
         SessionRepository.clock = { 1_000_000L }
         Prefs.get(context).apply {
             bubbleManualMode = true
+            fullAutoMode = false
             autoScreenshots = false
             autoRecordings = false
+            copyKeepMs = 0L
         }
     }
 
     @After
     fun tearDown() {
+        ShareSessionDispatcher.cancelPendingAutoDeletesForTest()
         SessionRepository.clock = System::currentTimeMillis
         SessionRepository.clearForTesting()
         Prefs.get(context).apply {
             bubbleManualMode = true
+            fullAutoMode = false
             autoScreenshots = false
             autoRecordings = false
+            copyKeepMs = 60_000L
         }
     }
 
@@ -203,16 +209,28 @@ class TargetOpenedReceiverTest {
     }
 
     @Test
-    fun `auto mode without a ready copy keeps the source`() {
+    fun `delayed auto mode waits until delay expires before attempting deletion`() {
         Prefs.get(context).apply {
             bubbleManualMode = false
             autoScreenshots = true
+            copyKeepMs = 60_000L
         }
-        // No temp copy on disk (Robolectric cache has none) → the auto
-        // precondition fails → session KEPT, source untouched.
-        val s = session("nocopy1")
+        val s = session("delayed1")
         deliver(s)
-        assertEquals(SessionStage.KEPT, SessionRepository.get(s.id)?.stage)
+        // Immediately at target open: still waiting on the 60s timer (not deleted yet).
+        assertEquals(SessionStage.TARGET_OPEN, SessionRepository.get(s.id)?.stage)
+
+        // Advance Robolectric main looper past 60s → delayed auto-delete fires!
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofSeconds(61))
+        val stage = SessionRepository.get(s.id)?.stage
+        assertNotNull(stage)
+        check(stage != SessionStage.TARGET_OPEN) {
+            "delayed auto-delete must fire after 60s, was $stage"
+        }
+        check(stage != SessionStage.DELETED_VERIFIED) {
+            "Robolectric has no MediaStore — nothing may verify as deleted"
+        }
     }
 
     @Test

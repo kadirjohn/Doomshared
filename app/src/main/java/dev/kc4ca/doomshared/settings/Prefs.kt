@@ -100,6 +100,11 @@ class Prefs private constructor(ctx: Context) {
         get() = sp.getString(KEY_APP_LOCALE, "") ?: ""
         set(v) = sp.edit().putString(KEY_APP_LOCALE, v).apply()
 
+    /** Whether capture-time debug logging is enabled. Default OFF. */
+    var debugLoggingEnabled: Boolean
+        get() = sp.getBoolean(KEY_DEBUG_LOGGING, false)
+        set(v) = sp.edit().putBoolean(KEY_DEBUG_LOGGING, v).apply()
+
     companion object {
         /** MUST match the name the module opens with getRemotePreferences. */
         const val FILE_NAME = "doomshared_remote"
@@ -119,6 +124,7 @@ class Prefs private constructor(ctx: Context) {
         const val KEY_FULL_AUTO_MODE = "full_auto_mode"
         const val KEY_BUBBLE_BEFORE_FULL_AUTO = "bubble_before_full_auto"
         const val KEY_APP_LOCALE = "app_locale"
+        const val KEY_DEBUG_LOGGING = "debug_logging_enabled"
 
         @Volatile private var instance: Prefs? = null
 

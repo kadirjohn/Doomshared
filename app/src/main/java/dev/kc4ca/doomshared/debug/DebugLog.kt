@@ -38,13 +38,14 @@ object DebugLog {
         val startedAt: Long,
     ) : java.io.Serializable
 
-    /** Begin/refresh the capture window for a share session. */
+    /** Begin/refresh the capture window for a share session (no-op when disabled). */
     fun beginSession(
         context: Context,
         sessionId: String,
         windowMs: Long = DEFAULT_WINDOW_MS,
         mode: String? = null,
     ) {
+        if (!dev.kc4ca.doomshared.settings.Prefs.get(context).debugLoggingEnabled) return
         val dir = File(context.filesDir, DIR).apply { mkdirs() }
         val resolvedMode = mode ?: dev.kc4ca.doomshared.settings.Prefs.get(context).captureMode.logTag
 
@@ -55,25 +56,22 @@ object DebugLog {
         val maxFiles = dev.kc4ca.doomshared.settings.Prefs.get(context).debugMaxFiles
         pruneOld(dir, keep = file, maxFiles = maxFiles)
 
-        // Tail our own process logcat into the file ON A WORKER; this
-        // captures module-side forwarded events, deletion, and any crash
-        // that follows during the window. The marker is replayed as
-        // `logcat -T` at window end so the second dump contains ONLY what
-        // happened during the window (no duplicated first dump).
         firstDumpMarker = logcatTimeMarker()
         Thread {
-            // First dump bounded by the SAME session marker (owner's log
-            // showed the flaw of a -t tail: overnight the phone logs almost
-            // nothing, so "last 200 lines" physically reached 10 hours back
-            // and re-carried yesterday's crash stacks into a clean session).
             tailLogcat(file, sinceMarker = firstDumpMarker, summaryFor = sessionId, modeTag = resolvedMode)
         }.apply { isDaemon = true }.start()
 
-        // Crash capture for the app process lands in the same file.
         CrashCatcher.install(file)
 
         scheduleEnd(windowMs)
-        Log.i(TAG, "[$resolvedMode] debug session started: ${file.name}")
+        Log.i(TAG, "[$resolvedMode] debug session started (${windowMs}ms): ${file.name}")
+    }
+
+    /** Extend the active debug-log capture window (e.g. for delayed auto-delete). */
+    fun extendWindow(windowMs: Long) {
+        if (activeFileRef == null) return
+        scheduleEnd(windowMs.coerceAtLeast(DEFAULT_WINDOW_MS))
+        Log.i(TAG, "debug window extended to ${windowMs}ms")
     }
 
     /**

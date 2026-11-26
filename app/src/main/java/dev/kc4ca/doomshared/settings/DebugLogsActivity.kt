@@ -94,6 +94,7 @@ private fun DebugLogsScreen() {
     var logs by remember { mutableStateOf(DebugLog.savedLogs(ctx)) }
     val selected = remember { mutableStateOf(setOf<File>()) }
     val prefs = remember { Prefs.get(ctx) }
+    var loggingEnabled by remember { mutableStateOf(prefs.debugLoggingEnabled) }
     var maxFiles by remember { mutableStateOf(prefs.debugMaxFiles) }
 
     fun refresh() {
@@ -189,10 +190,24 @@ private fun DebugLogsScreen() {
         },
     ) { inner ->
         Column(Modifier.fillMaxSize().padding(inner)) {
-            MaxFilesCard(
-                selected = maxFiles,
-                onSelect = { updateMaxFiles(it) },
-            )
+            Column(Modifier.padding(top = 8.dp, bottom = 12.dp)) {
+                ToggleRow(
+                    icon = Icons.Rounded.BugReport,
+                    title = stringResource(R.string.debug_enable_logging_title),
+                    subtitle = stringResource(R.string.debug_enable_logging_sub),
+                    checked = loggingEnabled,
+                    onChecked = { v ->
+                        loggingEnabled = v
+                        prefs.debugLoggingEnabled = v
+                    },
+                    isGroupFirst = true,
+                    isGroupLast = false,
+                )
+                MaxFilesCard(
+                    selected = maxFiles,
+                    onSelect = { updateMaxFiles(it) },
+                )
+            }
 
             if (logs.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -250,10 +265,14 @@ private fun MaxFilesCard(
     val options = DebugLog.MAX_FILES_OPTIONS
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(
+            topStart = 4.dp, topEnd = 4.dp,
+            bottomStart = 24.dp, bottomEnd = 24.dp,
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp)
+            .padding(top = 2.dp),
     ) {
         Column(Modifier.padding(16.dp)) {
             Text(

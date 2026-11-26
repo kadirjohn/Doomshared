@@ -16,7 +16,7 @@ import dev.kc4ca.doomshared.session.SessionRepository
 import dev.kc4ca.doomshared.session.SessionStage
 import dev.kc4ca.doomshared.session.ShareSession
 import dev.kc4ca.doomshared.settings.Prefs
-import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Single unified intake for all capture modes (LSPOSED, ROOT, SHIZUKU).
@@ -29,16 +29,11 @@ object ShareSessionDispatcher {
     private const val TAG = "Doomshared.Dispatch"
 
     private val mainHandler = Handler(Looper.getMainLooper())
-
-    /** Copies run off-main — multi-GB recordings + SHA-256 must never ANR. */
-    private val copyExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "doomshared-copy").apply { isDaemon = true }
-    }
+    private val pendingAutoDeletes = ConcurrentHashMap<String, Runnable>()
 
     /**
-     * Register a newly observed capture share session and prepare its optional
-     * temp copy in the background. Returns false if rejected by mode isolation
-     * or duplicate session id.
+     * Register a newly observed capture share session.
+     * Returns false if rejected by mode isolation or duplicate session id.
      */
     fun onShareStarted(
         context: Context,
@@ -69,14 +64,8 @@ object ShareSessionDispatcher {
             DebugLog.beginSession(appContext, session.id, mode = source.logTag)
         }
 
-        if (!copyRequired(prefs, session.kind)) {
-            SessionRepository.put(session, SessionStage.AWAITING_TARGET)
-            Log.i(TAG, "[${source.logTag}] session ${session.id} awaiting target (no copy needed, kind=${session.kind})")
-            return true
-        }
-
-        SessionRepository.put(session, SessionStage.PREPARING)
-        prepareCopyAsync(appContext, session, source)
+        SessionRepository.put(session, SessionStage.AWAITING_TARGET)
+        Log.i(TAG, "[${source.logTag}] session ${session.id} awaiting target (kind=${session.kind})")
         return true
     }
 
@@ -123,26 +112,62 @@ object ShareSessionDispatcher {
             )
         }
 
+        val autoEnabledForKind = when (accepted.session.kind) {
+            CaptureKind.SCREENSHOT -> prefs.autoScreenshots
+            CaptureKind.SCREEN_RECORDING -> prefs.autoRecordings
+        }
+
         runOnMain {
             when {
-                // Manual mode (never shown when fullAutoMode is enabled).
-                !prefs.fullAutoMode && prefs.bubbleManualMode -> BubbleController.show(appContext, sessionId)
+                // Manual mode: show delete bubble unless full auto mode hides it.
+                !prefs.fullAutoMode && prefs.bubbleManualMode ->
+                    BubbleController.show(appContext, sessionId)
 
-                // Auto mode — screenshots: requires copyServed (B1 safety gate).
-                accepted.copyServed &&
-                    accepted.session.kind == CaptureKind.SCREENSHOT &&
-                    prefs.autoScreenshots -> autoDelete(appContext, sessionId, source)
-
-                // Auto mode — recordings: disk-copy readiness gate.
-                copyReady(appContext, accepted.session.id) &&
-                    accepted.session.kind == CaptureKind.SCREEN_RECORDING &&
-                    prefs.autoRecordings -> autoDelete(appContext, sessionId, source)
+                // Auto mode: delete immediately (delay == 0) or after the user's delay.
+                autoEnabledForKind -> {
+                    val delayMs = prefs.copyKeepMs.coerceAtLeast(0L)
+                    if (delayMs <= 0L) {
+                        autoDelete(appContext, sessionId, source)
+                    } else {
+                        scheduleDelayedAutoDelete(appContext, sessionId, delayMs, source)
+                    }
+                }
 
                 // Neither enabled → treat as kept (no bubble, no deletion).
                 else -> SessionRepository.advance(sessionId, SessionStage.KEPT)
             }
         }
         return true
+    }
+
+    private fun scheduleDelayedAutoDelete(
+        context: Context,
+        sessionId: String,
+        delayMs: Long,
+        source: CaptureMode,
+    ) {
+        pendingAutoDeletes.remove(sessionId)?.let { mainHandler.removeCallbacks(it) }
+        // Extend debug log capture window so the delayed deletion lands in the log.
+        DebugLog.extendWindow(delayMs + 15_000L)
+        Log.i(TAG, "[${source.logTag}] auto-delete scheduled for $sessionId in ${delayMs}ms")
+
+        val task = Runnable {
+            pendingAutoDeletes.remove(sessionId)
+            val current = SessionRepository.get(sessionId)
+            if (current == null || current.stage != SessionStage.TARGET_OPEN) {
+                Log.i(TAG, "[${source.logTag}] delayed auto-delete skipped for $sessionId (stage=${current?.stage})")
+                return@Runnable
+            }
+            Log.i(TAG, "[${source.logTag}] delayed auto-delete firing for $sessionId after ${delayMs}ms")
+            autoDelete(context, sessionId, source)
+        }
+        pendingAutoDeletes[sessionId] = task
+        mainHandler.postDelayed(task, delayMs)
+    }
+
+    internal fun cancelPendingAutoDeletesForTest() {
+        pendingAutoDeletes.values.forEach { mainHandler.removeCallbacks(it) }
+        pendingAutoDeletes.clear()
     }
 
     private fun runOnMain(block: () -> Unit) {
@@ -152,41 +177,6 @@ object ShareSessionDispatcher {
             mainHandler.post(block)
         }
     }
-
-    private fun copyRequired(prefs: Prefs, kind: CaptureKind): Boolean {
-        if (prefs.copyKeepMs <= 0) return false
-        return when (kind) {
-            CaptureKind.SCREENSHOT -> true
-            CaptureKind.SCREEN_RECORDING -> !prefs.bubbleManualMode && prefs.autoRecordings
-        }
-    }
-
-    private fun prepareCopyAsync(context: Context, session: ShareSession, source: CaptureMode) {
-        copyExecutor.execute {
-            val copyManager = ShareCopyManager(context)
-            val copy = copyManager.prepare(session.id, session.source)
-
-            when (SessionRepository.get(session.id)?.stage) {
-                SessionStage.PREPARING -> {
-                    if (copy != null) {
-                        SessionRepository.advance(session.id, SessionStage.AWAITING_TARGET)
-                        copyManager.scheduleCleanup(session.id, Prefs.get(context).copyKeepMs)
-                        Log.i(TAG, "[${source.logTag}] copy ready for ${session.id}")
-                    } else {
-                        SessionRepository.advance(session.id, SessionStage.ABORTED_COPY)
-                        Log.w(TAG, "[${source.logTag}] copy failed for ${session.id}; source preserved")
-                    }
-                }
-                else -> Log.i(
-                    TAG,
-                    "[${source.logTag}] copy result for ${session.id} after stage moved on; not advanced",
-                )
-            }
-        }
-    }
-
-    private fun copyReady(context: Context, sessionId: String): Boolean =
-        ShareCopyManager(context).copyExists(sessionId)
 
     private fun autoDelete(context: Context, sessionId: String, source: CaptureMode) {
         when (val result = DeletionCoordinator.request(context, sessionId)) {

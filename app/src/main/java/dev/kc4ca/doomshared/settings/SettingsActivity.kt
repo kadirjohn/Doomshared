@@ -1483,9 +1483,8 @@ fun SettingsDebugLogs(version: Int) {
         runCatching { dev.kc4ca.doomshared.debug.DebugLog.savedLogs(context) }
             .getOrDefault(emptyList())
     }
+    val loggingOn = remember(version) { Prefs.get(context).debugLoggingEnabled }
 
-    // Always visible (owner could not find it when empty): the row opens
-    // the page even with zero logs — the page explains the capture flow.
     Section(stringResource(R.string.settings_debug_section)) {
         Item(
             icon = Icons.Rounded.BugReport,
@@ -1502,11 +1501,14 @@ fun SettingsDebugLogs(version: Int) {
                     stringResource(R.string.settings_debug_section),
                     style = MaterialTheme.typography.bodyLarge,
                 )
+                val statePrefix = stringResource(
+                    if (loggingOn) R.string.debug_state_on else R.string.debug_state_off,
+                )
                 Text(
                     if (logs.isEmpty()) {
-                        stringResource(R.string.settings_debug_none_yet)
+                        "$statePrefix · ${stringResource(R.string.settings_debug_none_yet)}"
                     } else {
-                        stringResource(
+                        "$statePrefix · " + stringResource(
                             R.string.settings_debug_entry_count,
                             logs.size,
                             logs.first().name.removePrefix("share-").removeSuffix(".log"),

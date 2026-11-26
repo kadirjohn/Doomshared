@@ -73,7 +73,7 @@
     <string name="settings_timing_section">Zamanlama</string>
     <string name="settings_hold_threshold">Basılı tutma eşiği</string>
     <string name="settings_bubble_timeout">Baloncuk süresi</string>
-    <string name="settings_copy_keep">Paylaşım kopyasını tutma süresi</string>
+    <string name="settings_copy_keep">Otomatik silme gecikmesi</string>
 
     <!-- Appearance size -->
     <string name="settings_size_section">Görünüm boyutu</string>
@@ -110,7 +110,7 @@
     <string name="unit_ms">%1$d ms</string>
     <string name="unit_seconds">%1$d sn</string>
     <string name="unit_minutes">%1$d dk</string>
-    <string name="copy_keep_off">Kapalı</string>
+    <string name="copy_keep_off">Anında</string>
     <string name="settings_module_scope_hint_systemui">SystemUI</string>
     <string name="settings_module_scope_hint_intentresolver">IntentResolver</string>
 
@@ -119,6 +119,10 @@
     <string name="settings_debug_entry_count">%1$d kayıt · son: %2$s</string>
     <string name="settings_debug_none_yet">Henüz kayıt yok</string>
     <string name="debug_page_title">Hata ayıklama kayıtları</string>
+    <string name="debug_enable_logging_title">Kayıt al</string>
+    <string name="debug_enable_logging_sub">Paylaşımlar sırasında hata ayıklama kaydı tut</string>
+    <string name="debug_state_on">Açık</string>
+    <string name="debug_state_off">Kapalı</string>
     <string name="debug_max_files_title">Maksimum kayıt sayısı</string>
     <string name="debug_select_all">Tümünü seç</string>
     <string name="debug_deselect_all">Seçimi kaldır</string>
