@@ -28,9 +28,6 @@ object DebugLog {
     private const val DEFAULT_WINDOW_MS = 30_000L
     private const val LOGCAT_LINES = 3000
 
-    /** First (session-start) dump tail: small — the window-end dump is the main course. */
-    private const val FIRST_TAIL_LINES = 200
-
     private val handler = Handler(Looper.getMainLooper())
     private var windowRunnable: Runnable? = null
 
@@ -57,7 +54,11 @@ object DebugLog {
         // happened during the window (no duplicated first dump).
         firstDumpMarker = logcatTimeMarker()
         Thread {
-            tailLogcat(file, summaryFor = sessionId)
+            // First dump bounded by the SAME session marker (owner's log
+            // showed the flaw of a -t tail: overnight the phone logs almost
+            // nothing, so "last 200 lines" physically reached 10 hours back
+            // and re-carried yesterday's crash stacks into a clean session).
+            tailLogcat(file, sinceMarker = firstDumpMarker, summaryFor = sessionId)
         }.apply { isDaemon = true }.start()
 
         // Crash capture for the app process lands in the same file.
@@ -101,14 +102,13 @@ object DebugLog {
     ) {
         if (appendMarker) file.appendText("\n--- window end dump ---\n")
         runCatching {
-            // FIRST dump: a SHORT recent tail. -t 3000 pulled whole-system
-            // history into every file — the owner's five night logs each
-            // re-carried the SAME two crash stacks as ring-buffer echoes,
-            // burying the actual session. 200 lines is plenty for the moments
-            // right around session start; the window-end dump (from the -T
-            // marker) covers the session proper.
-            val tail = if (sinceMarker == null) "$FIRST_TAIL_LINES" else "$LOGCAT_LINES"
-            val cmd = mutableListOf("logcat", "-d", "-t", tail)
+            // Both dumps are bounded by the SESSION marker: a line-tail
+            // turned out to bound count, not time — overnight the phone logs
+            // almost nothing, so "last 200 lines" physically reached 10 hours
+            // back and re-carried yesterday's crash stacks into a clean
+            // session. Session start IS the interesting boundary; anything
+            // earlier is ring-buffer noise by definition.
+            val cmd = mutableListOf("logcat", "-d", "-t", "$LOGCAT_LINES")
             if (sinceMarker != null) cmd += listOf("-T", sinceMarker)
             val p = ProcessBuilder(cmd)
                 .redirectErrorStream(false)
