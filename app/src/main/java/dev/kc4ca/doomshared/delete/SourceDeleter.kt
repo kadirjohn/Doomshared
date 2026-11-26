@@ -1,5 +1,6 @@
 package dev.kc4ca.doomshared.delete
 
+import android.content.ContentUris
 import android.content.Context
 import android.content.IntentSender
 import android.net.Uri
@@ -67,11 +68,62 @@ class SourceDeleter(private val context: Context) {
 
         // Without MANAGE_MEDIA the AOSP path is the delete-request dialog.
         return if (Build.VERSION.SDK_INT >= 30) {
-            val pi = MediaStore.createDeleteRequest(context.contentResolver, listOf(identity.uri))
-            Result.DialogRequired(pi.intentSender)
+            dialogRequest(identity)
         } else {
             deleteDirect(identity)
         }
+    }
+
+    /**
+     * Build the system delete-request dialog for the identity's row.
+     *
+     * Live-caught (owner's 12:51 screen-recording session): createDeleteRequest
+     * REQUIRES an ID-referenced URI; the recorder's share hand-off produced
+     * `content://0@media/external_primary/video/media/13087` (BootClass prefix
+     * `0@`), which the call rejected with
+     * "All requested items must be referenced by specific ID". The row itself
+     * is fully resolvable (queryRow above succeeded — that's how we got here),
+     * so the fix is to rewrite the URI into the canonical ID-referenced form
+     * before handing it to the dialog: same volume + MIME class + row ID.
+     */
+    private fun dialogRequest(identity: MediaIdentity): Result {
+        val row = queryRow(identity.uri)
+            ?: return Result.Rejected("MediaStore row for ${identity.uri} not found")
+        val canonical = canonicalMediaUri(row.id, identity.uri)
+        try {
+            val pi = MediaStore.createDeleteRequest(
+                context.contentResolver,
+                listOf(canonical ?: identity.uri),
+            )
+            return Result.DialogRequired(pi.intentSender)
+        } catch (e: IllegalArgumentException) {
+            // Even the canonical form was refused (row vanished mid-flight,
+            // or the provider cannot reference it) — never crash the bubble.
+            Log.w(TAG, "delete-request refused (${e.message}); row id=${row.id}")
+            return Result.Rejected("delete request refused: ${e.message}")
+        }
+    }
+
+    /**
+     * Canonical ID-referenced media URI for a row: picks the volume actually
+     * encoded in the original URI (external_primary vs external) and the MIME
+     * class from the original path's type segment. Falls back to null when
+     * the original path does not parse into the media scheme (caller then
+     * tries the original URI as-is).
+     */
+    private fun canonicalMediaUri(id: Long, original: Uri): Uri? {
+        val s = original.toString()
+        val volume = when {
+            s.contains("external_primary") -> "external_primary"
+            s.contains("/external/") -> "external"
+            else -> null
+        } ?: return null
+        val contentUri = when {
+            s.contains("/video/") -> MediaStore.Video.Media.getContentUri(volume)
+            s.contains("/audio/") -> MediaStore.Audio.Media.getContentUri(volume)
+            else -> MediaStore.Images.Media.getContentUri(volume)
+        }
+        return ContentUris.withAppendedId(contentUri, id)
     }
 
     private fun deleteDirect(identity: MediaIdentity): Result {
