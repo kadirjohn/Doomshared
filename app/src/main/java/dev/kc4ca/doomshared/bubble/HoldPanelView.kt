@@ -658,10 +658,7 @@ class HoldPanelView(
         // positions; gliding toward the LEFT dock edge, the tip softly flips
         // to point INTO the screen below morphT ≈ 0.66. mirror ∈ [0..1] is
         // the flip amount; station lerp does the glide (see buildIconShell).
-        val mirror = if (basisLeft) {
-            val q = ((0.66f - morphT) / 0.66f).coerceIn(0f, 1f)
-            q * q * (3f - 2f * q) // smoothstep
-        } else 0f
+        val mirror = tipMirrorFor(morphT, basisLeft)
 
         // The × crossing (grid 14.4, 12) is the icon's ANCHOR point: it sits
         // at the bubble's optical center — centered on the shell body in the
@@ -697,6 +694,18 @@ class HoldPanelView(
         canvas.drawPath(iconShell, iconPaint)
         canvas.drawPath(iconCross, iconPaint)
         canvas.restoreToCount(save)
+    }
+
+    /**
+     * Wedge-tip mirror amount (owner spec, exact formula):
+     * mirror = basisLeft ? smoothstep(clamp((0.66 − morphT)/0.66, 0, 1)) : 0
+     * — 0 on the right dock and mid/free positions; rises smoothly through
+     * the morph band approaching the LEFT edge; fully flipped at the dock.
+     */
+    internal fun tipMirrorFor(morphT: Float, basisLeft: Boolean): Float {
+        if (!basisLeft) return 0f
+        val q = ((MIRROR_BAND - morphT) / MIRROR_BAND).coerceIn(0f, 1f)
+        return q * q * (3f - 2f * q) // smoothstep
     }
 
     /**
@@ -763,6 +772,9 @@ class HoldPanelView(
 
         /** × crossing (grid x) — the icon's anchor; the shell mirrors about it. */
         internal const val CROSS_ANCHOR_X = 14.4f
+
+        /** Mirror band: tip starts flipping below this morph value. */
+        internal const val MIRROR_BAND = 0.66f
 
         /** The shell OUTLINE alone (no ×) — mirrored by station lerp. */
         internal const val BACKSPACE_SHELL_PATH =

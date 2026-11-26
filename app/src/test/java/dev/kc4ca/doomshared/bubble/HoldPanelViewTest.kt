@@ -228,25 +228,26 @@ class HoldPanelViewTest {
 
     @Test
     fun `icon mirror flips smoothly below morph 0_66 on the left basis`() {
-        // Spec: mirror = basisLeft ? smoothstep(clamp((0.66 − morphT)/0.66)) : 0.
-        fun mirrorAt(morphT: Float, basisLeft: Boolean): Float {
-            if (!basisLeft) return 0f
-            val q = ((0.66f - morphT) / 0.66f).coerceIn(0f, 1f)
-            return q * q * (3f - 2f * q)
-        }
+        // The PRODUCTION function (tipMirrorFor) — the spec says:
+        // mirror = basisLeft ? smoothstep(clamp((0.66 − morphT)/0.66)) : 0.
+        fun mirrorAt(morphT: Float, basisLeft: Boolean) =
+            HoldPanelView(RuntimeEnvironment.getApplication())
+                .tipMirrorFor(morphT, basisLeft)
+
         // Right dock / free: never mirrored.
         assertEquals(0f, mirrorAt(0f, basisLeft = false), 1e-4f)
         assertEquals(0f, mirrorAt(1f, basisLeft = false), 1e-4f)
         // Left basis: 0 above 0.66, smooth rise below, 1 at the dock.
         assertEquals(0f, mirrorAt(0.7f, basisLeft = true), 1e-4f)
-        assertEquals(0f, mirrorAt(0.66f, basisLeft = true), 1e-4f)
-        assertTrue(mirrorAt(0.33f, basisLeft = true) in 0.05f..0.95f) // mid-flip
+        assertEquals(0f, mirrorAt(HoldPanelView.MIRROR_BAND, basisLeft = true), 1e-4f)
+        val mid = mirrorAt(HoldPanelView.MIRROR_BAND / 2f, basisLeft = true)
+        assertTrue("mid-flip value inside (0.05, 0.95), was $mid", mid in 0.05f..0.95f)
         assertEquals(1f, mirrorAt(0f, basisLeft = true), 1e-4f)
         // Monotone while APPROACHING the dock (t decreasing → mirror rising;
         // no overshoot/glide-back through the flip zone).
         var prev = 0f
         for (i in 0..33) {
-            val t = 0.66f * (33 - i) / 33f // t descending 0.66 → 0
+            val t = HoldPanelView.MIRROR_BAND * (33 - i) / 33f // t descending band → 0
             val m = mirrorAt(t, basisLeft = true)
             assertTrue("mirror must rise approaching the dock (t=$t)", m >= prev - 1e-4f)
             prev = m
