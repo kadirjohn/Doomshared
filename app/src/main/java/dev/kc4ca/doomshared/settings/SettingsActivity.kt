@@ -158,7 +158,12 @@ private var firstRunShown = false
 /** How recent a module event proves the hook is live (A2): the ping is
  *  sent at every SystemUI/resolver injection — in practice after each
  *  restart — so a 24h window keeps the card truthful between them. */
-private const val HOOK_LIVE_WINDOW_MS = 24L * 60 * 60 * 1000
+// Live-hook trust window. History: 24h PROVED dishonest in the owner's
+// revocation test — a disabled module left the card green for a day. 10 min
+// matches reality: every injection path (SystemUI boot/restart, share
+// observer, resolver spawn) writes a heartbeat within seconds while the
+// module is enabled; anything older means the hook is NOT currently proven.
+private const val HOOK_LIVE_WINDOW_MS = 10L * 60 * 1000
 
 /**
  * Restart probe window (owner's LSPosed revocation test): the module pings
@@ -278,7 +283,13 @@ fun SettingsScreen() {
         // instead of waiting 24h for the old heartbeat to go stale.
         prefs.lastHookHeartbeat >= probeWindowSinceMs
     } else {
-        remember(uiVersion) {
+        // Owner's revocation test PROVED the 24h staleness window is a lie:
+        // with Vector fully disabled, an 18-minute-old heartbeat still read
+        // "hook running" on a fresh app open. While hooked, the module
+        // re-proves itself at every injection (SystemUI boot/restart,
+        // resolver spawn) — within seconds. A heartbeat older than the live
+        // window means NO new injection has happened since: red, honestly.
+        remember(uiVersion, probeTicker.value) {
             prefs.hookActive &&
                 System.currentTimeMillis() - prefs.lastHookHeartbeat < HOOK_LIVE_WINDOW_MS
         }
