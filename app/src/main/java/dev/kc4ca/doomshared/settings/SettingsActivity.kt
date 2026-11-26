@@ -72,6 +72,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -86,7 +87,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
 
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import dev.kc4ca.doomshared.settings.AppLocale.findActivity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
@@ -106,15 +109,42 @@ import rikka.shizuku.Shizuku
 
 class SettingsActivity : ComponentActivity() {
 
+    private var activeLocaleTag by mutableStateOf(AppLocale.TAG_TR)
+    private var configEpoch by mutableStateOf(0)
+
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(AppLocale.wrap(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activeLocaleTag = AppLocale.currentTag(this)
         enableEdgeToEdge()
         requestEssentialPermissionsIfNeeded()
-        setContent { DoomsharedTheme { SettingsScreen() } }
+        setContent {
+            val localizedContext = remember(activeLocaleTag, configEpoch) {
+                AppLocale.createLocalizedContext(this@SettingsActivity, activeLocaleTag)
+            }
+            CompositionLocalProvider(
+                LocalContext provides localizedContext,
+                LocalConfiguration provides localizedContext.resources.configuration,
+            ) {
+                DoomsharedTheme {
+                    SettingsScreen(
+                        activeLocale = activeLocaleTag,
+                        onSelectLocale = { tag ->
+                            activeLocaleTag = AppLocale.apply(this@SettingsActivity, tag)
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        activeLocaleTag = AppLocale.currentTag(this)
+        configEpoch++
     }
 
     override fun onPause() {
@@ -231,7 +261,10 @@ fun formatSlider(ctx: android.content.Context, value: Float, format: SliderForma
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(
+    activeLocale: String,
+    onSelectLocale: (String) -> Unit,
+) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs.get(ctx) }
     val snackbar = remember { SnackbarHostState() }
@@ -361,7 +394,10 @@ fun SettingsScreen() {
                             )
                         }
                     }
-                    LanguagePillAction()
+                    LanguagePillAction(
+                        currentTag = activeLocale,
+                        onSelect = onSelectLocale,
+                    )
                 },
             )
         },
@@ -569,6 +605,7 @@ fun SettingsScreen() {
 
             PermissionsSection(
                 version = uiVersion,
+                localeKey = activeLocale,
                 captureMode = captureMode,
                 onPrivilegedMediaGrant = {
                     scope.launch {
@@ -608,7 +645,7 @@ fun SettingsScreen() {
         } else if (!firstRunShown && prefsNow.hookActive) {
             firstRunShown = true
             val hasRoot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                (ctx as? SettingsActivity)?.hasRootAccess() ?: false
+                (ctx.findActivity() as? SettingsActivity)?.hasRootAccess() ?: false
             }
             if (!hasRoot) rootMissing = true
         }
@@ -682,9 +719,10 @@ fun SettingsScreen() {
 }
 
 @Composable
-fun LanguagePillAction() {
-    val ctx = LocalContext.current
-    val currentTag = remember(ctx.resources.configuration) { AppLocale.currentTag(ctx) }
+fun LanguagePillAction(
+    currentTag: String,
+    onSelect: (String) -> Unit,
+) {
     val isTr = currentTag == AppLocale.TAG_TR
     var menuOpen by remember { mutableStateOf(false) }
 
@@ -753,9 +791,7 @@ fun LanguagePillAction() {
                     } else null,
                     onClick = {
                         menuOpen = false
-                        if (!selected) {
-                            (ctx as? Activity)?.let { AppLocale.apply(it, tag) }
-                        }
+                        if (!selected) onSelect(tag)
                     },
                 )
             }
@@ -1306,12 +1342,13 @@ private data class PermInfo(val title: String, val granted: Boolean, val request
 @Composable
 fun PermissionsSection(
     version: Int,
+    localeKey: String,
     captureMode: CaptureMode,
     onPrivilegedMediaGrant: () -> Unit,
 ) {
     val ctx = LocalContext.current
-    // version forces a re-read after every ON_RESUME (A9)
-    val perms = remember(version, captureMode) {
+    // version + localeKey re-read permission state & labels on ON_RESUME / language switch
+    val perms = remember(version, captureMode, localeKey) {
         readPermissions(ctx, captureMode, onPrivilegedMediaGrant)
     }
     val allGranted = perms.all { it.granted }
@@ -1413,7 +1450,7 @@ private fun readPermissions(
         },
         PermInfo(ctx.getString(R.string.settings_perm_notif), notifGranted) {
             if (Build.VERSION.SDK_INT >= 33) {
-                (ctx as? Activity)?.requestPermissions(
+                ctx.findActivity()?.requestPermissions(
                     arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1,
                 )
             }

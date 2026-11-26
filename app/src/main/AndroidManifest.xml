@@ -72,10 +72,12 @@
 
         <activity
             android:name=".settings.DebugLogsActivity"
+            android:configChanges="locale|layoutDirection"
             android:exported="false" />
 
         <activity
             android:name=".settings.SettingsActivity"
+            android:configChanges="locale|layoutDirection"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
