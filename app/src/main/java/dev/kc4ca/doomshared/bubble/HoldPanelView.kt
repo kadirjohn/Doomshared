@@ -275,7 +275,11 @@ class HoldPanelView(
      * r = ((|cosθ|/a)ⁿ + (|sinθ|/b)ⁿ)^(−1/n). Symmetric in both axes —
      * both dock directions reach this exact shape at morphT = 1.
      */
-    private fun squircleRadiusAt(theta: Float, halfW: Float, halfH: Float): Float {
+    private fun squircleRadiusAt(theta: Float, halfW: Float, halfH: Float): Float =
+        squircleRadiusAtForTest(theta, halfW, halfH)
+
+    /** Test hook: the raw n=4.5 radial profile (see squircleRadiusAt). */
+    internal fun squircleRadiusAtForTest(theta: Float, halfW: Float, halfH: Float): Float {
         val n = squircleN.toDouble()
         val cxTerm = Math.pow(kotlin.math.abs(kotlin.math.cos(theta)).toDouble() / halfW, n)
         val syTerm = Math.pow(kotlin.math.abs(kotlin.math.sin(theta)).toDouble() / halfH, n)
@@ -296,7 +300,11 @@ class HoldPanelView(
      *    counted only when the exit point lies east of the cap tangent
      *    (x ≥ capCx) — west of it the wall covers the disk's interior.
      */
-    private fun pillRadiusAt(theta: Float, halfH: Float, halfW: Float): Float {
+    private fun pillRadiusAt(theta: Float, halfH: Float, halfW: Float): Float =
+        pillRadiusAtForTest(theta, halfH, halfW)
+
+    /** Test hook: the raw half-capsule radial profile (see pillRadiusAt). */
+    internal fun pillRadiusAtForTest(theta: Float, halfH: Float, halfW: Float): Float {
         val c = kotlin.math.cos(theta)
         val s = kotlin.math.sin(theta)
         val capCx = halfW - halfH

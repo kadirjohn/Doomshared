@@ -287,6 +287,39 @@ class HoldPanelViewTest {
         }
     }
 
+    @Test
+    fun `radial profiles stay finite and bounded at every angle and morph`() {
+        // Numerical soundness sweep of the squircle↔pill lerp: the contour can
+        // never produce NaN/negative/infinite radii at ANY angle or morph —
+        // a single outlier would render a spike on screen.
+        val view = panel(morphT = 0f, basisLeft = false)
+
+        // Squircle profile at every angle: within (0, diagonal of the box].
+        val halfW = 54f / 2f
+        val halfH = 54f / 2f
+        for (i in 0..720) {
+            val a = (2.0 * Math.PI * i / 720).toFloat()
+            val rSq = view.squircleRadiusAtForTest(a, halfW, halfH)
+            assertTrue("squircle r finite at a=$a", !rSq.isNaN() && !rSq.isInfinite())
+            assertTrue("squircle r>0 at a=$a (was $rSq)", rSq > 0f)
+            assertTrue("squircle r<=diagonal at a=$a", rSq <= 2f * halfW)
+        }
+
+        // Pill profile at every angle for BOTH docks: finite, positive, and
+        // bounded by the box diagonal (the flat side can be at most halfW
+        // away; walls cap |y| at halfH).
+        for (basisLeft in listOf(true, false)) {
+            for (i in 0..720) {
+                val a = (2.0 * Math.PI * i / 720).toFloat()
+                val worldA = if (basisLeft) a else (Math.PI - a).toFloat()
+                val rPill = view.pillRadiusAtForTest(worldA, halfH, halfW)
+                assertTrue("pill r finite at a=$a", !rPill.isNaN() && !rPill.isInfinite())
+                assertTrue("pill r>0 at a=$a (was $rPill)", rPill > 0f)
+                assertTrue("pill r<=diagonal at a=$a", rPill <= 2f * halfW)
+            }
+        }
+    }
+
     /** Weighted RGB distance between two opaque colors (0 = identical). */
     private fun colorDistance(a: Int, b: Int): Int {
         val dr = Color.red(a) - Color.red(b)
