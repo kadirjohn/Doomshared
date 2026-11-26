@@ -35,9 +35,13 @@ internal object ShareEventForwarder {
             putExtra(Broadcasts.EXTRA_COPY_SERVED, copyServed)
             addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
         }
-        val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true)
         runCatching {
-            ctx.sendOrderedBroadcast(event, null, options.toBundle())
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true)
+                ctx.sendOrderedBroadcast(event, null, options.toBundle())
+            } else {
+                ctx.sendBroadcast(event)
+            }
         }.onSuccess {
             DoomsharedModule.instance?.log(4, TAG, "target-opened signal sent for $sessionId")
         }.onFailure {

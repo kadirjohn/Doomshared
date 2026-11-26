@@ -2,9 +2,9 @@
 
 Android'de ekran görüntüsü veya ekran kaydı paylaşıldıktan sonra cihazdaki kaynak dosyayı temizleyen *kişisel uygulama*.
 
-**Mimari:** Kotlin uygulaması + Vector/LSPosed modülü (libxposed API 101)
-**Hedef cihazlar:** Xiaomi 15 Ultra (Neoteric OS / Android 17) + Pixel 9
-**Durum:** v0.4.0 — gerçek paylaşım kopyası (ekran görüntüleri); Material 3 Expressive ayar ekranı; gözlemci mimari, sürekli morph balonu, otomatik mod
+**Mimari:** Tek APK içinde 3 izole çalışma modu — Shizuku (rootsuz ADB), Sadece Root, Vector/LSPosed (libxposed API 101)
+**Uyumluluk:** Android 12 – Android 17 (API 31–37) · Doğrulanan cihazlar: Xiaomi 15 Ultra (Neoteric OS / Android 17) + Pixel 9
+**Durum:** v0.6.0 — 3 modlu katı izolasyon (LSPosed / Root / Shizuku); Android 12+ desteği; Material 3 Expressive ayarlar & kayıt yöneticisi; optik dengeli squircle morph balonu
 
 ## Ne yapıyor
 

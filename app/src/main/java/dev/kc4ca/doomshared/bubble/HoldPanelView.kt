@@ -60,8 +60,12 @@ class HoldPanelView(
     private fun dp(value: Float): Float = value * density
 
     // Base design metrics (dp) — reference sizes from the v3 spec.
+    // Free squircle extends 6dp to the left relative to the × anchor so the
+    // left-pointing backspace wedge gets the same visual margin (~16.5dp) as
+    // the right wall (60×54dp free squircle instead of cramped 54×54dp).
     private val baseWidthDp = 82f
     private val baseHeightDp = 54f
+    private val freeLeftExtendDp = 6f
 
     /** User scaling, applied on top of density scaling. 1f = auto default. */
     private var panelScale = 1f
@@ -69,6 +73,8 @@ class HoldPanelView(
 
     private val buttonWidthPx get() = dp(baseWidthDp) * panelScale
     private val buttonHeightPx get() = dp(baseHeightDp) * panelScale
+    private val freeLeftExtendPx get() = dp(freeLeftExtendDp) * panelScale
+    private val freeWidthPx get() = buttonHeightPx + freeLeftExtendPx
 
     // Glow/shadow breathing room around the drawn silhouette. FIXED window:
     // every morph state fits in it, so no relayout ever happens mid-drag
@@ -130,9 +136,9 @@ class HoldPanelView(
     // ------------------------------------------------- pure geometry math
     // Exposed internal so tests can assert continuity without rendering.
 
-    /** Silhouette side length at morph [t]: lerp(buttonWidth → buttonHeight). */
+    /** Silhouette width at morph [t]: lerp(buttonWidth → freeWidth). */
     internal fun silhouetteSideFor(t: Float): Float =
-        buttonHeightPx + (buttonWidthPx - buttonHeightPx) * (1f - t)
+        freeWidthPx + (buttonWidthPx - freeWidthPx) * (1f - t)
 
     /** Corner radius of the (always semicircular) inner end at morph [t]. */
     internal fun morphRadiusFor(t: Float): Float =
@@ -668,12 +674,13 @@ class HoldPanelView(
         // the flip amount; station lerp does the glide (see buildIconShell).
         val mirror = tipMirrorFor(morphT, basisLeft)
 
-        // The × crossing (grid 14.4, 12) is the icon's ANCHOR point: it sits
-        // at the bubble's optical center — centered on the shell body in the
-        // free squircle, nudged away from the flat edge when docked. The X
-        // never mirrors: it stays on its own axes (owner spec).
+        // The × crossing (grid 14.4, 12) is the icon's ANCHOR point. In the
+        // free squircle (t=1), the silhouette extends `freeLeftExtendPx` to
+        // the left, so shifting the anchor +freeLeftExtendPx/2 preserves the
+        // exact right margin while giving the left backspace tip equal room.
         val anchorX = 14.4f
-        val centerX = button.centerX() + nudge + 2.4f * scale * (1f - morphT)
+        val freeOpticalShift = (freeLeftExtendPx / 2f) * morphT
+        val centerX = button.centerX() + nudge + 2.4f * scale * (1f - morphT) + freeOpticalShift
         val centerY = button.centerY()
 
         // Base: resting grey → red-hold tint. The intro breath blends the

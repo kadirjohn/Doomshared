@@ -13,6 +13,8 @@ class DoomsharedApp : Application() {
         // Sweep stale temp copies from crashed/interrupted runs — source files are
         // never touched by this; it only deletes our own cache dir leftovers.
         CleanupScheduler.sweepOnBoot(applicationContext)
+        // Start/stop privileged watcher strictly matching the selected CaptureMode.
+        dev.kc4ca.doomshared.mode.ModeCoordinator.apply(applicationContext)
     }
 
     private fun createNotificationChannels() {
@@ -27,9 +29,21 @@ class DoomsharedApp : Application() {
                 description = getString(dev.kc4ca.doomshared.R.string.notif_channel_verify)
             }
         )
+
+        nm.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_WATCHER,
+                getString(dev.kc4ca.doomshared.R.string.notif_channel_watcher),
+                NotificationManager.IMPORTANCE_MIN,
+            ).apply {
+                description = getString(dev.kc4ca.doomshared.R.string.watcher_notif_text)
+                setShowBadge(false)
+            }
+        )
     }
 
     companion object {
         const val CHANNEL_VERIFY = "verify"
+        const val CHANNEL_WATCHER = "watcher"
     }
 }

@@ -72,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -92,7 +93,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.kc4ca.doomshared.R
 import dev.kc4ca.doomshared.bubble.HoldPanelView
+import dev.kc4ca.doomshared.mode.CaptureMode
+import dev.kc4ca.doomshared.mode.ModeCoordinator
+import dev.kc4ca.doomshared.watcher.ShareWatcherService
 import kotlinx.coroutines.launch
+import rikka.shizuku.Shizuku
 
 class SettingsActivity : ComponentActivity() {
 
@@ -135,9 +140,13 @@ class SettingsActivity : ComponentActivity() {
      */
     private fun requestEssentialPermissionsIfNeeded() {
         val wanted = buildList {
-            add(Manifest.permission.READ_MEDIA_IMAGES)
-            add(Manifest.permission.READ_MEDIA_VIDEO)
-            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            if (Build.VERSION.SDK_INT >= 33) {
+                add(Manifest.permission.READ_MEDIA_IMAGES)
+                add(Manifest.permission.READ_MEDIA_VIDEO)
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
         }.filter {
             checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED
         }
@@ -178,14 +187,17 @@ fun probeSystemUiHook(ctx: android.content.Context): Boolean? {
     return runCatching {
         val p = ProcessBuilder(
             "su", "0", "sh", "-c",
-            "grep -c doomshared /proc/$(pidof com.android.systemui)/maps",
+            "pid=\$(pidof com.android.systemui); [ -n \"\$pid\" ] || exit 2; grep -q doomshared /proc/\$pid/maps",
         )
             .redirectErrorStream(true)
             .start()
-        val out = p.inputStream.bufferedReader().readText().trim()
+        p.inputStream.bufferedReader().readText()
         p.waitFor()
-        if (p.exitValue() != 0) return null
-        (out.toIntOrNull() ?: 0) > 0
+        when (p.exitValue()) {
+            0 -> true    // mapped into running SystemUI
+            1 -> false   // SystemUI running, module NOT mapped
+            else -> null // su denied or SystemUI unavailable
+        }
     }.getOrNull()
 }
 
@@ -220,6 +232,7 @@ fun SettingsScreen() {
     )
 
     // ---------------------------------------------------- state
+    var captureMode by remember { mutableStateOf(prefs.captureMode) }
     var bubbleMode by remember { mutableStateOf(prefs.bubbleManualMode) }
     var autoScreens by remember { mutableStateOf(prefs.autoScreenshots) }
     var autoVideo by remember { mutableStateOf(prefs.autoRecordings) }
@@ -229,44 +242,68 @@ fun SettingsScreen() {
     var iconScale by remember { mutableStateOf(prefs.iconScalePercent) }
     var copyKeepMs by remember { mutableStateOf(snapCopyKeep(prefs.copyKeepMs)) }
 
-    // Restart via menu or status card
+    // Restart via menu or status card (LSPosed mode only)
     var restartBusy by remember { mutableStateOf(false) }
 
     // Auto-enable confirm dialogs (A8)
     var pendingAutoShot by remember { mutableStateOf(false) }
     var pendingAutoVideo by remember { mutableStateOf(false) }
 
-    // Permissions re-read on every ON_RESUME (A9); hook status re-reads with it
+    // Permissions re-read on every ON_RESUME (A9); mode health re-reads with it
     var uiVersion by remember { mutableStateOf(0) }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) uiVersion++
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    // ————————————————————————————————— real-time hook probe
-    // Owner's final design: NO staleness windows, NO heartbeat ages. The app
-    // has root — it asks the OS directly whether our module APK is mapped
-    // into the RUNNING SystemUI process right now. That IS "hook is live".
-    // Probe runs on every ON_RESUME and after each restart; while it is in
-    // flight the card keeps the previous verdict (null → keep last state).
-    var hookProbeResult by remember { mutableStateOf<Boolean?>(null) }
-
-    fun runHookProbe() {
-        scope.launch {
-            val fresh = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                probeSystemUiHook(ctx)
+        val shizukuPermListener = Shizuku.OnRequestPermissionResultListener { _, _ ->
+            if (prefs.captureMode == CaptureMode.SHIZUKU) {
+                ModeCoordinator.apply(ctx)
             }
-            if (fresh != null) hookProbeResult = fresh
+            uiVersion++
+        }
+        val shizukuBinderListener = Shizuku.OnBinderReceivedListener {
+            if (prefs.captureMode == CaptureMode.SHIZUKU) {
+                ModeCoordinator.apply(ctx)
+            }
+            uiVersion++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        runCatching {
+            Shizuku.addRequestPermissionResultListener(shizukuPermListener)
+            Shizuku.addBinderReceivedListener(shizukuBinderListener)
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            runCatching {
+                Shizuku.removeRequestPermissionResultListener(shizukuPermListener)
+                Shizuku.removeBinderReceivedListener(shizukuBinderListener)
+            }
         }
     }
 
-    LaunchedEffect(uiVersion) { runHookProbe() }
+    // Live runtime state of the Root/Shizuku foreground watcher service.
+    val watcherState by ShareWatcherService.state.collectAsState()
 
-    val hookActive = hookProbeResult ?: false
+    // Mode-isolated health probe (never calls `su` when SHIZUKU is selected).
+    var modeHealth by remember {
+        mutableStateOf<ModeCoordinator.Health>(
+            ModeCoordinator.Health.Pending(ModeCoordinator.PendingReason.LSPOSED_NOT_HOOKED),
+        )
+    }
+
+    fun runHealthProbe(mode: CaptureMode = captureMode) {
+        scope.launch {
+            val fresh = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                ModeCoordinator.probeHealth(ctx, mode)
+            }
+            modeHealth = fresh
+        }
+    }
+
+    LaunchedEffect(uiVersion, captureMode, watcherState) {
+        runHealthProbe(captureMode)
+    }
 
     fun showSnack(msg: String) {
         scope.launch { snackbar.showSnackbar(msg) }
@@ -277,20 +314,16 @@ fun SettingsScreen() {
 
     fun restart() {
         showRestartDialog = false
-        // Owner-requested: restart attempts get their own debug-log window —
-        // the restart→ping race (probe sometimes misses the fresh heartbeat)
-        // becomes inspectable after the fact, like share sessions are.
         dev.kc4ca.doomshared.debug.DebugLog.beginSession(
             ctx,
             "restart-" + System.currentTimeMillis(),
+            mode = captureMode.logTag,
         )
         restartSystemUi(ctx) { busy, msg ->
             restartBusy = busy
             msg?.let { showSnack(it) }
             if (!busy) {
-                // SystemUI has re-spawned by the time the shell returns; the
-                // memory probe re-reads the truth directly.
-                runHookProbe()
+                runHealthProbe(CaptureMode.LSPOSED)
             }
         }
     }
@@ -308,17 +341,15 @@ fun SettingsScreen() {
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
                 actions = {
-                    // Owner (revocation-test era): the icon asks FIRST — an
-                    // accidental tap must never restart SystemUI. The icon is
-                    // the more elegant Refresh (two smooth arcs) — the old
-                    // RestartAlt's asymmetric arrowhead "looked funny".
-                    IconButton(onClick = { showRestartDialog = true }, enabled = !restartBusy) {
-                        Icon(
-                            Icons.Rounded.Refresh,
-                            contentDescription = stringResource(
-                                R.string.settings_restart_systemui,
-                            ),
-                        )
+                    if (captureMode == CaptureMode.LSPOSED) {
+                        IconButton(onClick = { showRestartDialog = true }, enabled = !restartBusy) {
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = stringResource(
+                                    R.string.settings_restart_systemui,
+                                ),
+                            )
+                        }
                     }
                 },
             )
@@ -338,10 +369,34 @@ fun SettingsScreen() {
                 modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp),
             )
 
-            HookStatusCard(
-                active = hookActive,
+            ModeSelectorSection(
+                selected = captureMode,
+                onSelect = { next ->
+                    captureMode = next
+                    ModeCoordinator.selectMode(ctx, next)
+                    runHealthProbe(next)
+                },
+            )
+
+            ModeStatusCard(
+                mode = captureMode,
+                health = modeHealth,
                 busy = restartBusy,
-                onRestart = { restart() },
+                onRestartSystemUi = { restart() },
+                onGrantShizuku = {
+                    runCatching { Shizuku.requestPermission(101) }
+                        .onFailure { showSnack(it.message ?: "Shizuku") }
+                },
+                onOpenShizuku = {
+                    val launch = ctx.packageManager.getLaunchIntentForPackage(
+                        ModeCoordinator.SHIZUKU_PACKAGE,
+                    )
+                    if (launch != null) {
+                        ctx.startActivity(launch)
+                    } else {
+                        showSnack(ctx.getString(R.string.status_shizuku_not_installed_title))
+                    }
+                },
             )
 
             Section(stringResource(R.string.settings_manuel_section)) {
@@ -473,7 +528,27 @@ fun SettingsScreen() {
                 )
             }
 
-            PermissionsSection(version = uiVersion)
+            PermissionsSection(
+                version = uiVersion,
+                captureMode = captureMode,
+                onPrivilegedMediaGrant = {
+                    scope.launch {
+                        val granted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            ModeCoordinator.tryGrantManageMedia(ctx)
+                        }
+                        if (granted) {
+                            uiVersion++
+                        } else if (Build.VERSION.SDK_INT >= 30) {
+                            ctx.startActivity(
+                                Intent(
+                                    Settings.ACTION_REQUEST_MANAGE_MEDIA,
+                                    Uri.parse("package:${ctx.packageName}"),
+                                ),
+                            )
+                        }
+                    }
+                },
+            )
 
             SettingsDebugLogs(version = uiVersion)
 
@@ -481,20 +556,22 @@ fun SettingsScreen() {
         }
     }
 
-    // First-run onboarding (owner request): check LSPosed (module live?)
-    // on first launch; once the hook is live, check ROOT access before the
-    // user ever needs the restart button — a missing root shows a one-tap
-    // notice instead of a silent failure later.
+    // First-run onboarding: ONLY applies when LSPOSED is selected (never probes
+    // `su` or shows LSPosed prompts when the user is running Root or Shizuku).
     var showOnboarding by remember { mutableStateOf(false) }
     var rootMissing by remember { mutableStateOf(false) }
-    LaunchedEffect(uiVersion) {
+    LaunchedEffect(uiVersion, captureMode) {
+        if (captureMode != CaptureMode.LSPOSED) return@LaunchedEffect
         val prefsNow = Prefs.get(ctx)
         if (!firstRunShown && !prefsNow.hookActive) {
             firstRunShown = true
-            showOnboarding = true // LSPosed kontrolü: modül henüz canlı değil
+            showOnboarding = true
         } else if (!firstRunShown && prefsNow.hookActive) {
             firstRunShown = true
-            if (!(ctx as? SettingsActivity)?.hasRootAccess()!!) rootMissing = true
+            val hasRoot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                (ctx as? SettingsActivity)?.hasRootAccess() ?: false
+            }
+            if (!hasRoot) rootMissing = true
         }
     }
 
@@ -565,18 +642,81 @@ fun SettingsScreen() {
     }
 }
 
-// ------------------------------------------------------------ A2: status card
+// ------------------------------------------------------------ A2: mode selector + status card
 
 @Composable
-fun HookStatusCard(
-    active: Boolean,
-    busy: Boolean,
-    onRestart: () -> Unit,
+fun ModeSelectorSection(
+    selected: CaptureMode,
+    onSelect: (CaptureMode) -> Unit,
 ) {
-    // Owner request: active = SUCCESS GREEN (not the monet primary), pending
-    // = alert red — tuned pairs for BOTH light and dark adaptive themes
-    // (M3-style container tones; light uses muted sage不通, dark uses deep
-    // green with high-contrast mint content so it reads "on" in the dark).
+    val modes = listOf(CaptureMode.LSPOSED, CaptureMode.ROOT, CaptureMode.SHIZUKU)
+    Section(stringResource(R.string.settings_mode_section)) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                modes.forEachIndexed { i, mode ->
+                    val isSelected = mode == selected
+                    val shape = when (i) {
+                        0 -> RoundedCornerShape(
+                            topStart = 20.dp, bottomStart = 20.dp,
+                            topEnd = 8.dp, bottomEnd = 8.dp,
+                        )
+                        modes.lastIndex -> RoundedCornerShape(
+                            topStart = 8.dp, bottomStart = 8.dp,
+                            topEnd = 20.dp, bottomEnd = 20.dp,
+                        )
+                        else -> RoundedCornerShape(8.dp)
+                    }
+                    val label = when (mode) {
+                        CaptureMode.LSPOSED -> stringResource(R.string.mode_lsposed_label)
+                        CaptureMode.ROOT -> stringResource(R.string.mode_root_label)
+                        CaptureMode.SHIZUKU -> stringResource(R.string.mode_shizuku_label)
+                    }
+                    Surface(
+                        shape = shape,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(shape)
+                            .clickable { onSelect(mode) },
+                    ) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            modifier = Modifier.padding(vertical = 12.dp),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ModeStatusCard(
+    mode: CaptureMode,
+    health: ModeCoordinator.Health,
+    busy: Boolean,
+    onRestartSystemUi: () -> Unit,
+    onGrantShizuku: () -> Unit,
+    onOpenShizuku: () -> Unit,
+) {
+    val active = health is ModeCoordinator.Health.Active
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
     val (cardColor, onCardColor, accentColor, accentOnColor) = if (active) {
         if (dark) {
@@ -611,6 +751,33 @@ fun HookStatusCard(
             )
         }
     }
+
+    val title = when (health) {
+        is ModeCoordinator.Health.Active -> when (mode) {
+            CaptureMode.LSPOSED -> stringResource(R.string.status_active_title)
+            CaptureMode.ROOT -> stringResource(R.string.status_root_active_title)
+            CaptureMode.SHIZUKU -> stringResource(
+                R.string.status_shizuku_active_title,
+                health.detail ?: "ADB",
+            )
+        }
+        is ModeCoordinator.Health.Pending -> when (health.reason) {
+            ModeCoordinator.PendingReason.LSPOSED_NOT_HOOKED ->
+                stringResource(R.string.status_pending_title)
+            ModeCoordinator.PendingReason.ROOT_DENIED,
+            ModeCoordinator.PendingReason.ROOT_CONNECTING,
+            -> stringResource(R.string.status_root_pending_title)
+            ModeCoordinator.PendingReason.SHIZUKU_NOT_INSTALLED ->
+                stringResource(R.string.status_shizuku_not_installed_title)
+            ModeCoordinator.PendingReason.SHIZUKU_NOT_RUNNING ->
+                stringResource(R.string.status_shizuku_not_running_title)
+            ModeCoordinator.PendingReason.SHIZUKU_PERMISSION_REQUIRED ->
+                stringResource(R.string.status_shizuku_perm_title)
+            ModeCoordinator.PendingReason.SHIZUKU_CONNECTING ->
+                stringResource(R.string.status_shizuku_connecting_title)
+        }
+    }
+
     Surface(
         color = cardColor,
         contentColor = onCardColor,
@@ -647,33 +814,70 @@ fun HookStatusCard(
                         color = accentColor,
                     )
                     Text(
-                        stringResource(
-                            if (active) R.string.status_active_title
-                            else R.string.status_pending_title
-                        ),
+                        title,
                         style = MaterialTheme.typography.titleMedium,
                     )
                 }
             }
 
-            if (!active) {
-                Text(
-                    stringResource(R.string.status_pending_text),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip(stringResource(R.string.settings_module_scope_hint_systemui))
-                    Chip(stringResource(R.string.settings_module_scope_hint_intentresolver))
+            if (health is ModeCoordinator.Health.Pending) {
+                when (health.reason) {
+                    ModeCoordinator.PendingReason.LSPOSED_NOT_HOOKED -> {
+                        Text(
+                            stringResource(R.string.status_pending_text),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Chip(stringResource(R.string.settings_module_scope_hint_systemui))
+                            Chip(stringResource(R.string.settings_module_scope_hint_intentresolver))
+                        }
+                        Button(onClick = onRestartSystemUi, enabled = !busy) {
+                            Text(stringResource(R.string.settings_restart_systemui))
+                        }
+                    }
+                    ModeCoordinator.PendingReason.ROOT_DENIED -> {
+                        Text(
+                            stringResource(R.string.status_root_denied_text),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    ModeCoordinator.PendingReason.ROOT_CONNECTING -> {
+                        Text(
+                            stringResource(R.string.status_root_connecting_text),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    ModeCoordinator.PendingReason.SHIZUKU_NOT_INSTALLED -> {
+                        Text(
+                            stringResource(R.string.status_shizuku_not_installed_text),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    ModeCoordinator.PendingReason.SHIZUKU_NOT_RUNNING -> {
+                        Text(
+                            stringResource(R.string.status_shizuku_not_running_text),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Button(onClick = onOpenShizuku) {
+                            Text(stringResource(R.string.status_shizuku_open_btn))
+                        }
+                    }
+                    ModeCoordinator.PendingReason.SHIZUKU_PERMISSION_REQUIRED -> {
+                        Text(
+                            stringResource(R.string.status_shizuku_perm_text),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Button(onClick = onGrantShizuku) {
+                            Text(stringResource(R.string.status_shizuku_grant_btn))
+                        }
+                    }
+                    ModeCoordinator.PendingReason.SHIZUKU_CONNECTING -> {
+                        Text(
+                            stringResource(R.string.status_shizuku_connecting_text),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
-                Button(onClick = onRestart, enabled = !busy) {
-                    Text(stringResource(R.string.settings_restart_systemui))
-                }
-            } else {
-                // Owner: live probe replaced the heartbeat-age line — the
-                // memory-probe verdict is current BY CONSTRUCTION, so an age
-                // line ("module last signaled 1m ago") reads as noise.
-                // No restart button either: the top-bar Refresh icon
-                // (with its confirm dialog) owns that.
             }
         }
     }
@@ -962,10 +1166,16 @@ fun AutoEnableDialog(text: String, onConfirm: () -> Unit, onDismiss: () -> Unit)
 private data class PermInfo(val title: String, val granted: Boolean, val request: () -> Unit)
 
 @Composable
-fun PermissionsSection(version: Int) {
+fun PermissionsSection(
+    version: Int,
+    captureMode: CaptureMode,
+    onPrivilegedMediaGrant: () -> Unit,
+) {
     val ctx = LocalContext.current
     // version forces a re-read after every ON_RESUME (A9)
-    val perms = remember(version) { readPermissions(ctx) }
+    val perms = remember(version, captureMode) {
+        readPermissions(ctx, captureMode, onPrivilegedMediaGrant)
+    }
     val allGranted = perms.all { it.granted }
     var expanded by remember { mutableStateOf(false) }
 
@@ -1040,7 +1250,11 @@ fun PermissionsSection(version: Int) {
     }
 }
 
-private fun readPermissions(ctx: android.content.Context): List<PermInfo> {
+private fun readPermissions(
+    ctx: android.content.Context,
+    captureMode: CaptureMode,
+    onPrivilegedMediaGrant: () -> Unit,
+): List<PermInfo> {
     val notifGranted = if (Build.VERSION.SDK_INT >= 33)
         ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -1067,7 +1281,9 @@ private fun readPermissions(ctx: android.content.Context): List<PermInfo> {
             }
         },
         PermInfo(ctx.getString(R.string.settings_perm_media), mediaGranted) {
-            if (Build.VERSION.SDK_INT >= 30) {
+            if (captureMode == CaptureMode.ROOT || captureMode == CaptureMode.SHIZUKU) {
+                onPrivilegedMediaGrant()
+            } else if (Build.VERSION.SDK_INT >= 30) {
                 ctx.startActivity(
                     Intent(
                         Settings.ACTION_REQUEST_MANAGE_MEDIA,

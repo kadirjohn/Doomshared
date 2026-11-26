@@ -38,12 +38,18 @@ object DebugLog {
     ) : java.io.Serializable
 
     /** Begin/refresh the capture window for a share session. */
-    fun beginSession(context: Context, sessionId: String, windowMs: Long = DEFAULT_WINDOW_MS) {
+    fun beginSession(
+        context: Context,
+        sessionId: String,
+        windowMs: Long = DEFAULT_WINDOW_MS,
+        mode: String? = null,
+    ) {
         val dir = File(context.filesDir, DIR).apply { mkdirs() }
+        val resolvedMode = mode ?: dev.kc4ca.doomshared.settings.Prefs.get(context).captureMode.logTag
 
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val file = File(dir, "share-$stamp-$sessionId.log")
-        file.writeText("Doomshared debug log — session $sessionId — ${Date()}\n\n")
+        file.writeText("Doomshared debug log — [$resolvedMode] session $sessionId — ${Date()}\n\n")
         activeFileRef = file
         pruneOld(dir, keep = file)
 
@@ -58,14 +64,14 @@ object DebugLog {
             // showed the flaw of a -t tail: overnight the phone logs almost
             // nothing, so "last 200 lines" physically reached 10 hours back
             // and re-carried yesterday's crash stacks into a clean session).
-            tailLogcat(file, sinceMarker = firstDumpMarker, summaryFor = sessionId)
+            tailLogcat(file, sinceMarker = firstDumpMarker, summaryFor = sessionId, modeTag = resolvedMode)
         }.apply { isDaemon = true }.start()
 
         // Crash capture for the app process lands in the same file.
         CrashCatcher.install(file)
 
         scheduleEnd(windowMs)
-        Log.i(TAG, "debug session started: ${file.name}")
+        Log.i(TAG, "[$resolvedMode] debug session started: ${file.name}")
     }
 
     /**
@@ -74,10 +80,11 @@ object DebugLog {
      * memory-resident session state was. Read AFTER the first dump's tail
      * window so it reflects the session's outcome where possible.
      */
-    private fun writeSummary(file: File, sessionId: String) {
+    private fun writeSummary(file: File, sessionId: String, modeTag: String?) {
         runCatching {
             val stage = dev.kc4ca.doomshared.session.SessionRepository.get(sessionId)?.stage
             val line = "=== SESSION SUMMARY ===\n" +
+                "mode: ${modeTag ?: "unknown"}\n" +
                 "session: $sessionId\n" +
                 "final stage: ${stage ?: "unknown (process may have restarted)"}\n" +
                 "captured: ${Date()}\n" +
@@ -99,6 +106,7 @@ object DebugLog {
         appendMarker: Boolean = false,
         sinceMarker: String? = null,
         summaryFor: String? = null,
+        modeTag: String? = null,
     ) {
         if (appendMarker) file.appendText("\n--- window end dump ---\n")
         runCatching {
@@ -136,7 +144,7 @@ object DebugLog {
         // itself, so it sits at the very top of the file where the owner
         // reads. Only the FIRST dump writes it — window-end dumps skip it
         // (summaryFor is null there).
-        if (summaryFor != null) writeSummary(file, summaryFor)
+        if (summaryFor != null) writeSummary(file, summaryFor, modeTag)
     }
 
     private fun scheduleEnd(windowMs: Long) {

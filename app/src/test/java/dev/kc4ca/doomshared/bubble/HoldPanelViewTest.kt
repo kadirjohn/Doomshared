@@ -75,13 +75,13 @@ class HoldPanelViewTest {
         val side0 = view.silhouetteSideFor(0f)
         val side1 = view.silhouetteSideFor(1f)
         assertEquals(82f, side0, 0.01f)
-        assertEquals(54f, side1, 0.01f)
+        assertEquals(60f, side1, 0.01f) // 54dp height + 6dp left backspace balance
         // Inner end always a semicircle of the CURRENT side (never exceeds
         // half the smaller dimension — no corner overlap at any morph step).
         for (i in 0..20) {
             val t = i / 20f
             val r = view.morphRadiusFor(t)
-            assertTrue(r <= kotlin.math.min(side0, side1) / 2f + 0.01f)
+            assertTrue(r <= 54f / 2f + 0.01f)
         }
 
         // step by 0.25: no jump in side or left position larger than the step.
@@ -194,10 +194,10 @@ class HoldPanelViewTest {
         val h = view.height
         val bmp = render(view)
 
-        // Owner squircle spec at morph 1: the × crossing IS the bubble's
-        // optical center (window center) — no body-center offset anymore.
+        // Free squircle (60×54dp) extends 6dp left for backspace wedge balance,
+        // placing the × anchor +3dp (+9px at xxhdpi) right of window center.
         val pxPerGrid = minOf(33f * 3, 0.8f * kotlin.math.min(w, h)) / 24f
-        val cx = w / 2f
+        val cx = w / 2f + 3f * 3f
         val cy = h / 2f
 
         // Hollow check: 6 grid units right of the × crossing is INSIDE the

@@ -11,10 +11,10 @@ android {
 
     defaultConfig {
         applicationId = "dev.kc4ca.doomshared"
-        minSdk = 35
+        minSdk = 31
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
@@ -45,6 +45,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        aidl = true
     }
 
     packaging {
@@ -67,6 +68,10 @@ dependencies {
     // libxposed API — compileOnly, provided by Vector runtime on device
     compileOnly("io.github.libxposed:api:101.0.1")
     compileOnly("io.github.libxposed:service:101.0.0")
+
+    // Shizuku (rootless ADB UID 2000 privileged UserService mode)
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")

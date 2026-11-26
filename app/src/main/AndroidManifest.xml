@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <!-- MANAGE_MEDIA is requested via settings intent, declared for visibility -->
@@ -56,6 +60,15 @@
             android:authorities="dev.kc4ca.doomshared.copygate"
             android:exported="true" />
 
+        <!-- Shizuku binder provider for rootless ADB UserService mode -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
         <activity
             android:name=".settings.DebugLogsActivity"
             android:exported="false" />
@@ -85,6 +98,25 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Deferred temp-copy cleanup" />
         </service>
+
+        <!-- Privileged event watcher service (ONLY active in ROOT or SHIZUKU mode) -->
+        <service
+            android:name=".watcher.ShareWatcherService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Share event observation in Root or Shizuku mode" />
+        </service>
+
+        <receiver
+            android:name=".watcher.WatcherBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".cleanup.CleanupScheduler$SweepReceiver"

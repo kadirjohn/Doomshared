@@ -35,7 +35,11 @@ class CleanupService : Service() {
             .setSmallIcon(android.R.drawable.ic_menu_delete)
             .setContentIntent(pi)
             .build()
-        startForeground(FGS_ID, n)
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            startForeground(FGS_ID, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(FGS_ID, n)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

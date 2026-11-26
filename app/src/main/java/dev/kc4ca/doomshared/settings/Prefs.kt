@@ -72,6 +72,13 @@ class Prefs private constructor(ctx: Context) {
         get() = sp.getInt(KEY_ICON_SCALE, 100)
         set(v) = sp.edit().putInt(KEY_ICON_SCALE, v).apply()
 
+    /** Active capture-observation mode (LSPOSED | ROOT | SHIZUKU). */
+    var captureMode: dev.kc4ca.doomshared.mode.CaptureMode
+        get() = dev.kc4ca.doomshared.mode.CaptureMode.fromPref(
+            sp.getString(KEY_CAPTURE_MODE, dev.kc4ca.doomshared.mode.CaptureMode.LSPOSED.prefValue),
+        )
+        set(v) = sp.edit().putString(KEY_CAPTURE_MODE, v.prefValue).apply()
+
     companion object {
         /** MUST match the name the module opens with getRemotePreferences. */
         const val FILE_NAME = "doomshared_remote"
@@ -86,6 +93,7 @@ class Prefs private constructor(ctx: Context) {
         const val KEY_HOOK_ACTIVE = "hook_active"
         const val KEY_PANEL_SCALE = "panel_scale_percent"
         const val KEY_ICON_SCALE = "icon_scale_percent"
+        const val KEY_CAPTURE_MODE = "capture_mode"
 
         @Volatile private var instance: Prefs? = null
 

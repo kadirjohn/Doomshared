@@ -40,6 +40,24 @@ class DoomsharedModule : XposedModule() {
     }
 
     /**
+     * Gate 1 (strict mode isolation): when the user picks ROOT or SHIZUKU
+     * in Settings, the LSPosed hooks become immediate no-ops so they never
+     * launch ShareFlowActivity or broadcast TargetOpenedReceiver behind the
+     * user's back. Defaults to true when remotePrefs is unavailable so
+     * existing LSPosed installs never silently break (Gate 2 in the app
+     * process still enforces the exact preference).
+     */
+    internal fun isLsposedModeSelected(): Boolean {
+        val raw = runCatching {
+            remotePrefs()?.getString(
+                dev.kc4ca.doomshared.settings.Prefs.KEY_CAPTURE_MODE,
+                dev.kc4ca.doomshared.mode.CaptureMode.LSPOSED.prefValue,
+            )
+        }.getOrNull() ?: return true
+        return raw == dev.kc4ca.doomshared.mode.CaptureMode.LSPOSED.prefValue
+    }
+
+    /**
      * Hook heartbeat (redesign A2): Vector 2.2 remote-prefs editors are
      * read-only, so instead of writing prefs the module broadcasts a ping
      * the app's HookPingReceiver records. Sent from the hooked process
@@ -108,6 +126,8 @@ class DoomsharedModule : XposedModule() {
             "com.android.systemui" -> if (param.isFirstPackage) hookSystemUiShare()
             Broadcasts.RESOLVER_PACKAGE ->
                 if (param.isFirstPackage) hookResolverTargetLaunch()
+            "android" ->
+                if (Build.VERSION.SDK_INT < 34 && param.isFirstPackage) hookResolverTargetLaunch()
         }
     }
 
@@ -146,6 +166,9 @@ class DoomsharedModule : XposedModule() {
 
     object SystemShareObserverHooker : Hooker {
         override fun intercept(chain: Chain): Any? {
+            if (DoomsharedModule.instance?.isLsposedModeSelected() == false) {
+                return chain.proceed()
+            }
             val taggedChooser = runCatching { prepareChooser(chain) }.onFailure {
                 DoomsharedModule.instance?.log(LOG_ERROR, LOG_TAG, "chooser observation failed", it)
             }.getOrNull() ?: return chain.proceed()
@@ -170,6 +193,9 @@ class DoomsharedModule : XposedModule() {
 
     object ResolverLaunchObserverHooker : Hooker {
         override fun intercept(chain: Chain): Any? {
+            if (DoomsharedModule.instance?.isLsposedModeSelected() == false) {
+                return chain.proceed()
+            }
             val rewritten = runCatching { prepareRewrite(chain) }.getOrNull()
             if (rewritten != null) {
                 val args = chain.args.toTypedArray()
@@ -234,16 +260,24 @@ class DoomsharedModule : XposedModule() {
             val send: Intent = when (intent.action) {
                 Intent.ACTION_SEND -> intent
                 Intent.ACTION_CHOOSER ->
-                    intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) ?: return null
+                    parcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java) ?: return null
                 else -> return null
             }
             if (send.action != Intent.ACTION_SEND) return null
 
-            val stream = send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) ?: return null
+            val stream = parcelableExtra(send, Intent.EXTRA_STREAM, Uri::class.java) ?: return null
             val mime = send.type ?: return null
             if (!mime.startsWith("image/") && !mime.startsWith("video/")) return null
             if (stream.scheme != "content" || stream.authority?.substringAfter('@') != "media") return null
             return stream to mime
         }
+
+        private fun <T> parcelableExtra(intent: Intent, key: String, clazz: Class<T>): T? =
+            if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(key, clazz)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(key) as? T
+            }
     }
 }

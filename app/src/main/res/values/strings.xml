@@ -14,6 +14,9 @@
 
     <!-- Notification fallback -->
     <string name="notif_channel_verify">Silme onayı</string>
+    <string name="notif_channel_watcher">Paylaşım izleyicisi</string>
+    <string name="watcher_notif_title">Doomshared (%1$s) etkin</string>
+    <string name="watcher_notif_text">Ekran görüntüsü ve kayıt paylaşımları dinleniyor</string>
     <string name="notif_verify_title">Paylaşım tamamlandı</string>
     <string name="notif_verify_text">Kaynağı silmek için dokun ve onayla</string>
     <string name="notif_verify_action_delete">Sil</string>
@@ -26,13 +29,33 @@
     <string name="settings_title">Doomshared</string>
     <string name="settings_subtitle">Paylaş sonrası kaynak temizliği</string>
 
-    <!-- Durum kartı (A2) -->
+    <!-- Durum kartı (A2) & Çalışma Modu -->
+    <string name="settings_mode_section">Çalışma modu</string>
+    <string name="mode_lsposed_label">LSPosed</string>
+    <string name="mode_root_label">Root</string>
+    <string name="mode_shizuku_label">Shizuku</string>
     <string name="status_pending_label">Beklemede</string>
     <string name="status_pending_title">Hook henüz bağlanmadı</string>
     <string name="status_heartbeat_age">Modül son sinyalini %1$s önce verdi</string>
     <string name="status_pending_text">Vector\'da aşağıdaki iki uygulamayı modül kapsamına ekle, sonra SystemUI\'yi yeniden başlat.</string>
     <string name="status_active_label">Aktif</string>
     <string name="status_active_title">Hook çalışıyor</string>
+    <string name="status_root_active_title">Root izleyicisi çalışıyor</string>
+    <string name="status_root_pending_title">Root erişimi bekleniyor</string>
+    <string name="status_root_denied_text">Root (su) izni verilmedi. KernelSU/Magisk yöneticisinden Doomshared\'a yetki verdiğinde otomatik bağlanır.</string>
+    <string name="status_root_connecting_text">Root izleyici servisi bağlanıyor…</string>
+    <string name="status_root_retry">Tekrar dene</string>
+    <string name="status_shizuku_active_title">Shizuku çalışıyor (%1$s)</string>
+    <string name="status_shizuku_not_installed_title">Shizuku kurulu değil</string>
+    <string name="status_shizuku_not_installed_text">Rootsuz sıfır-tık mod için Shizuku uygulamasını kurup Kablosuz Hata Ayıklama ile başlat.</string>
+    <string name="status_shizuku_not_running_title">Shizuku servisi kapalı</string>
+    <string name="status_shizuku_not_running_text">Shizuku uygulamasını açıp servisi başlat; bağlandığında izleyici otomatik devreye girer.</string>
+    <string name="status_shizuku_perm_title">Shizuku izni gerekiyor</string>
+    <string name="status_shizuku_perm_text">Paylaşım olaylarını rootsuz dinleyebilmek için Doomshared\'a Shizuku izni ver.</string>
+    <string name="status_shizuku_connecting_title">Shizuku bağlanıyor…</string>
+    <string name="status_shizuku_connecting_text">Shizuku UserService başlatılıyor…</string>
+    <string name="status_shizuku_grant_btn">Shizuku izni ver</string>
+    <string name="status_shizuku_open_btn">Shizuku\'yu aç</string>
     <string name="settings_restart_systemui">SystemUI\'yi yeniden başlat</string>
     <string name="settings_restart_dialog_text">SystemUI ve IntentResolver yeniden başlatılacak. Ekran bir saniyeliğine tazelenir; kaydedilmemiş veri yok.</string>
     <string name="settings_restart_ok">SystemUI yeniden başlatıldı — modül taze yüklenir</string>
@@ -91,6 +114,8 @@
     <string name="settings_debug_entry_count">%1$d kayıt · son: %2$s</string>
     <string name="settings_debug_none_yet">Henüz kayıt yok — sayfayı aç</string>
     <string name="debug_page_title">Hata ayıklama kayıtları</string>
+    <string name="debug_select_all">Tümünü seç</string>
+    <string name="debug_deselect_all">Seçimi kaldır</string>
     <string name="debug_zip_share">Zip paylaş</string>
     <string name="debug_zipping">Arşivleniyor…</string>
     <string name="debug_zip_ready">Zip hazır — paylaşım sayfası açıldı</string>

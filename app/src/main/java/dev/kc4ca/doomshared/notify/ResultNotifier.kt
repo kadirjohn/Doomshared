@@ -86,9 +86,16 @@ class DeleteDialogTrampolineActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        if (Build.VERSION.SDK_INT >= 34) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
 
-        val sender = intent.getParcelableExtra(ResultNotifier.EXTRA_SENDER, IntentSender::class.java)
+        val sender = androidx.core.content.IntentCompat.getParcelableExtra(
+            intent, ResultNotifier.EXTRA_SENDER, IntentSender::class.java,
+        )
         val sessionId = intent.getStringExtra(DeletionCoordinator.EXTRA_SESSION_ID)
 
         if (sender == null || sessionId == null) {

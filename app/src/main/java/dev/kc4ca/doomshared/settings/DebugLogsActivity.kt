@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,7 +26,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Deselect
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -135,6 +138,22 @@ private fun DebugLogsScreen() {
                     }
                 },
                 actions = {
+                    val allSelected = logs.isNotEmpty() && selected.value.size == logs.size
+                    if (logs.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                selected.value = if (allSelected) emptySet() else logs.toSet()
+                            },
+                        ) {
+                            Icon(
+                                if (allSelected) Icons.Rounded.Deselect else Icons.Rounded.SelectAll,
+                                contentDescription = stringResource(
+                                    if (allSelected) R.string.debug_deselect_all
+                                    else R.string.debug_select_all,
+                                ),
+                            )
+                        }
+                    }
                     TextButton(
                         onClick = { shareZip() },
                         enabled = selected.value.isNotEmpty(),
@@ -183,12 +202,13 @@ private fun DebugLogsScreen() {
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             val lastIdx = logs.lastIndex
-            items(logs) { f ->
+            itemsIndexed(logs) { index, f ->
                 val isSelected = f in selected.value
                 LogRow(
                     file = f,
                     selected = isSelected,
-                    isLast = f == logs[lastIdx],
+                    isFirst = index == 0,
+                    isLast = index == lastIdx,
                     onClick = {
                         selected.value =
                             if (isSelected) selected.value - f
@@ -206,20 +226,25 @@ private fun DebugLogsScreen() {
 private fun LogRow(
     file: File,
     selected: Boolean,
+    isFirst: Boolean,
     isLast: Boolean,
     onClick: () -> Unit,
     onShare: () -> Unit,
 ) {
-    val top = 24.dp
+    val top = if (isFirst) 24.dp else 4.dp
     val bottom = if (isLast) 24.dp else 4.dp
+    val shape = RoundedCornerShape(
+        topStart = top, topEnd = top,
+        bottomStart = bottom, bottomEnd = bottom,
+    )
     Surface(
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer
         else MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(topStart = top, topEnd = top,
-            bottomStart = bottom, bottomEnd = bottom),
+        shape = shape,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp)
+            .clip(shape),
     ) {
         Row(
             Modifier
