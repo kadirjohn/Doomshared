@@ -61,7 +61,26 @@ class DoomsharedModule : XposedModule() {
         if (active) sendHookPing()
     }
 
+    /**
+     * Ping with retries, measured necessary: the owner's restart-log
+     * (17:27 session) PROVED the single immediate ping vanishes when
+     * SystemUI is freshly re-spawning — the process exists (module code
+     * runs) but the broadcast system is not yet fully ready to deliver to
+     * our receiver, and the ping is lost. Re-send at +2s/+6s/+15s: the
+     * first retry already lands well after SystemUI's boot; the app's
+     * 12-second restart probe and 30-minute trust window then always see
+     * a fresh heartbeat right after a real restart.
+     */
     private fun sendHookPing() {
+        val handler = android.os.Handler(android.os.Looper.myLooper() ?: return)
+        val delays = longArrayOf(0L, 2_000L, 6_000L, 15_000L)
+        for (d in delays) {
+            if (d == 0L) firePing()
+            else handler.postDelayed({ firePing() }, d)
+        }
+    }
+
+    private fun firePing() {
         runCatching {
             val ctxClass = Class.forName("android.app.ActivityThread")
                 .getMethod("currentApplication").invoke(null) as? android.content.Context
