@@ -74,4 +74,20 @@ class DebugLogTest {
         DebugLog.sweepZips(cache)
         assertEquals(0, cache.listFiles()!!.size)
     }
+
+    @Test
+    fun `prune respects custom maxFiles cap including lowering without keep`() {
+        val dir = newDir()
+        repeat(20) { i ->
+            File(dir, "share-$i.log").apply {
+                writeText("log $i\n")
+                setLastModified(1_000_000L + i)
+            }
+        }
+        DebugLog.pruneOld(dir, keep = null, maxFiles = 12)
+        val survivors = dir.listFiles()!!.sortedBy { it.lastModified() }
+        assertEquals(12, survivors.size)
+        assertEquals("share-8.log", survivors.first().name)
+        assertEquals("share-19.log", survivors.last().name)
+    }
 }

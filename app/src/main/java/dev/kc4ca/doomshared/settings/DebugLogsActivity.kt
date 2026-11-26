@@ -89,10 +89,19 @@ private fun DebugLogsScreen() {
 
     var logs by remember { mutableStateOf(DebugLog.savedLogs(ctx)) }
     val selected = remember { mutableStateOf(setOf<File>()) }
+    val prefs = remember { Prefs.get(ctx) }
+    var maxFiles by remember { mutableStateOf(prefs.debugMaxFiles) }
 
     fun refresh() {
         logs = DebugLog.savedLogs(ctx)
         selected.value = selected.value.filter { it.exists() }.toSet()
+    }
+
+    fun updateMaxFiles(next: Int) {
+        maxFiles = next
+        prefs.debugMaxFiles = next
+        DebugLog.pruneToLimit(ctx, next)
+        refresh()
     }
 
     fun shareOne(f: File) {
@@ -175,49 +184,118 @@ private fun DebugLogsScreen() {
             )
         },
     ) { inner ->
-        if (logs.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(inner), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        Icons.Rounded.BugReport,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(48.dp),
-                    )
-                    Spacer(Modifier.size(12.dp))
-                    Text(
-                        stringResource(R.string.debug_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 32.dp),
+        Column(Modifier.fillMaxSize().padding(inner)) {
+            MaxFilesCard(
+                selected = maxFiles,
+                onSelect = { updateMaxFiles(it) },
+            )
+
+            if (logs.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            Icons.Rounded.BugReport,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(48.dp),
+                        )
+                        Spacer(Modifier.size(12.dp))
+                        Text(
+                            stringResource(R.string.debug_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 32.dp),
+                        )
+                    }
+                }
+                return@Column
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                val lastIdx = logs.lastIndex
+                itemsIndexed(logs) { index, f ->
+                    val isSelected = f in selected.value
+                    LogRow(
+                        file = f,
+                        selected = isSelected,
+                        isFirst = index == 0,
+                        isLast = index == lastIdx,
+                        onClick = {
+                            selected.value =
+                                if (isSelected) selected.value - f
+                                else selected.value + f
+                        },
+                        onShare = { shareOne(f) },
                     )
                 }
+                item { Spacer(Modifier.size(24.dp)) }
             }
-            return@Scaffold
         }
+    }
+}
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(inner),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            val lastIdx = logs.lastIndex
-            itemsIndexed(logs) { index, f ->
-                val isSelected = f in selected.value
-                LogRow(
-                    file = f,
-                    selected = isSelected,
-                    isFirst = index == 0,
-                    isLast = index == lastIdx,
-                    onClick = {
-                        selected.value =
-                            if (isSelected) selected.value - f
-                            else selected.value + f
-                    },
-                    onShare = { shareOne(f) },
-                )
+@Composable
+private fun MaxFilesCard(
+    selected: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val options = DebugLog.MAX_FILES_OPTIONS
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(24.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                stringResource(R.string.debug_max_files_title),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                options.forEachIndexed { i, count ->
+                    val isSelected = count == selected
+                    val shape = when (i) {
+                        0 -> RoundedCornerShape(
+                            topStart = 20.dp, bottomStart = 20.dp,
+                            topEnd = 8.dp, bottomEnd = 8.dp,
+                        )
+                        options.lastIndex -> RoundedCornerShape(
+                            topStart = 8.dp, bottomStart = 8.dp,
+                            topEnd = 20.dp, bottomEnd = 20.dp,
+                        )
+                        else -> RoundedCornerShape(8.dp)
+                    }
+                    Surface(
+                        shape = shape,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(shape)
+                            .clickable { onSelect(count) },
+                    ) {
+                        Text(
+                            count.toString(),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            modifier = Modifier.padding(vertical = 10.dp),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
             }
-            item { Spacer(Modifier.size(24.dp)) }
         }
     }
 }

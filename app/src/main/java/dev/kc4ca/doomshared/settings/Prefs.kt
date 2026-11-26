@@ -79,6 +79,12 @@ class Prefs private constructor(ctx: Context) {
         )
         set(v) = sp.edit().putString(KEY_CAPTURE_MODE, v.prefValue).apply()
 
+    /** Maximum number of debug log files retained (default 12). */
+    var debugMaxFiles: Int
+        get() = sp.getInt(KEY_DEBUG_MAX_FILES, dev.kc4ca.doomshared.debug.DebugLog.DEFAULT_MAX_FILES)
+            .coerceIn(5, 200)
+        set(v) = sp.edit().putInt(KEY_DEBUG_MAX_FILES, v.coerceIn(5, 200)).apply()
+
     companion object {
         /** MUST match the name the module opens with getRemotePreferences. */
         const val FILE_NAME = "doomshared_remote"
@@ -94,6 +100,7 @@ class Prefs private constructor(ctx: Context) {
         const val KEY_PANEL_SCALE = "panel_scale_percent"
         const val KEY_ICON_SCALE = "icon_scale_percent"
         const val KEY_CAPTURE_MODE = "capture_mode"
+        const val KEY_DEBUG_MAX_FILES = "debug_max_files"
 
         @Volatile private var instance: Prefs? = null
 

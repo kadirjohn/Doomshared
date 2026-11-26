@@ -114,6 +114,7 @@
     <string name="settings_debug_entry_count">%1$d logs · latest: %2$s</string>
     <string name="settings_debug_none_yet">No logs yet — open the page</string>
     <string name="debug_page_title">Debug logs</string>
+    <string name="debug_max_files_title">Max saved logs</string>
     <string name="debug_select_all">Select all</string>
     <string name="debug_deselect_all">Deselect all</string>
     <string name="debug_zip_share">Share zip</string>

@@ -24,7 +24,8 @@ object DebugLog {
 
     private const val TAG = "Doomshared.Debug"
     private const val DIR = "debug"
-    private const val MAX_FILES = 12
+    const val DEFAULT_MAX_FILES = 12
+    val MAX_FILES_OPTIONS = intArrayOf(12, 25, 50, 100)
     private const val DEFAULT_WINDOW_MS = 30_000L
     private const val LOGCAT_LINES = 3000
 
@@ -51,7 +52,8 @@ object DebugLog {
         val file = File(dir, "share-$stamp-$sessionId.log")
         file.writeText("Doomshared debug log — [$resolvedMode] session $sessionId — ${Date()}\n\n")
         activeFileRef = file
-        pruneOld(dir, keep = file)
+        val maxFiles = dev.kc4ca.doomshared.settings.Prefs.get(context).debugMaxFiles
+        pruneOld(dir, keep = file, maxFiles = maxFiles)
 
         // Tail our own process logcat into the file ON A WORKER; this
         // captures module-side forwarded events, deletion, and any crash
@@ -239,14 +241,20 @@ object DebugLog {
             ?.forEach { it.delete() }
     }
 
-    internal fun pruneOld(dir: File, keep: File) {
+    /** Enforce a new max-files cap immediately (e.g. when user lowers it in UI). */
+    fun pruneToLimit(context: Context, maxFiles: Int) {
+        val dir = File(context.filesDir, DIR)
+        if (dir.exists()) pruneOld(dir, keep = null, maxFiles = maxFiles)
+    }
+
+    internal fun pruneOld(dir: File, keep: File?, maxFiles: Int = DEFAULT_MAX_FILES) {
+        val limit = maxFiles.coerceAtLeast(1)
         // Enforce the cap AFTER the new file exists, counting it, so the
-        // directory actually holds at most MAX_FILES (previously the count
-        // happened before the new file landed — a permanent +1).
+        // directory actually holds at most `limit` files.
         val files = dir.listFiles()?.filter { it.isFile } ?: return
         val toDrop = files.filter { it != keep }
             .sortedBy { it.lastModified() }
-            .take((files.size - MAX_FILES).coerceAtLeast(0))
+            .take((files.size - limit).coerceAtLeast(0))
         toDrop.forEach { it.delete() }
     }
 }
