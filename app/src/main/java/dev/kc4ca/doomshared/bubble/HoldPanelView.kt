@@ -168,21 +168,25 @@ class HoldPanelView(
         private set
 
     /**
-     * Owner's 1-frame-reappear glitch (close sequence): once the owning
-     * overlay starts its exit, the panel must draw NOTHING more — the exit
-     * animator's final frames and a late Choreographer hold/intro tick could
-     * repaint a full-alpha silhouette for one frame after the fade's zero.
-     * The overlay sets this before starting the exit animation.
+     * Owner's 1-frame-reappear glitch (close sequence): the DANGER was a late
+     * Choreographer hold/intro tick repainting a full-red or amber silhouette
+     * one frame after the exit fade's zero. The guard therefore kills the
+     * ANIMATION clocks (hold + intro stop dead) — but NOT the draw itself:
+     * exit animations translate/fade this view through render properties,
+     * which need onDraw to keep running for the surface to update. Before
+     * this fix the guard blocked onDraw entirely → the exit slide/fade never
+     * rendered and the bubble "teleported" away (owner's edge-out report).
      */
     var exitStarted = false
         private set
 
-    /** Owner-overlay API: freeze all drawing and stop frame callbacks. */
+    /** Owner-overlay API: stop hold/intro animation clocks for an exit. */
     fun markExiting() {
         exitStarted = true
         introRunning = false
         introBreath = 0f
         holding = false
+        holdProgress = 0f
         Choreographer.getInstance().removeFrameCallback(frameCallback)
         frameScheduled = false
         invalidate()
@@ -599,7 +603,11 @@ class HoldPanelView(
     }
 
     override fun onDraw(canvas: Canvas) {
-        if (exitStarted || button.isEmpty) return
+        // exitStarted does NOT skip drawing (see markExiting): the exit
+        // animations ride render properties and need the surface alive;
+        // the guard already zeroed holdProgress/introBreath, so this draws
+        // the RESTING silhouette while the exit slide/fade plays over it.
+        if (button.isEmpty) return
         val t = HoldCurve.visual(holdProgress)
 
         neutralShadow?.let { drawShadow(canvas, it, Color.BLACK, 0.27f * (1f - t * 0.5f)) }
