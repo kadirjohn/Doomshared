@@ -28,6 +28,9 @@ object DebugLog {
     private const val DEFAULT_WINDOW_MS = 30_000L
     private const val LOGCAT_LINES = 3000
 
+    /** First (session-start) dump tail: small — the window-end dump is the main course. */
+    private const val FIRST_TAIL_LINES = 200
+
     private val handler = Handler(Looper.getMainLooper())
     private var windowRunnable: Runnable? = null
 
@@ -98,7 +101,14 @@ object DebugLog {
     ) {
         if (appendMarker) file.appendText("\n--- window end dump ---\n")
         runCatching {
-            val cmd = mutableListOf("logcat", "-d", "-t", "$LOGCAT_LINES")
+            // FIRST dump: a SHORT recent tail. -t 3000 pulled whole-system
+            // history into every file — the owner's five night logs each
+            // re-carried the SAME two crash stacks as ring-buffer echoes,
+            // burying the actual session. 200 lines is plenty for the moments
+            // right around session start; the window-end dump (from the -T
+            // marker) covers the session proper.
+            val tail = if (sinceMarker == null) "$FIRST_TAIL_LINES" else "$LOGCAT_LINES"
+            val cmd = mutableListOf("logcat", "-d", "-t", tail)
             if (sinceMarker != null) cmd += listOf("-T", sinceMarker)
             val p = ProcessBuilder(cmd)
                 .redirectErrorStream(false)
