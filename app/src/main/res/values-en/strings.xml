@@ -34,6 +34,7 @@
     <string name="status_active_label">Active</string>
     <string name="status_active_title">Hook is running</string>
     <string name="settings_restart_systemui">Restart SystemUI</string>
+    <string name="settings_restart_dialog_text">SystemUI and IntentResolver will restart. The screen refreshes for a moment; no unsaved data is affected.</string>
     <string name="settings_restart_ok">SystemUI restarted — the module reloads fresh</string>
     <string name="settings_restart_failed">Restart failed: %1$s</string>
 

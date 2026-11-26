@@ -35,7 +35,7 @@ import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SettingsApplications
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Timelapse
@@ -160,6 +160,14 @@ private var firstRunShown = false
  *  restart — so a 24h window keeps the card truthful between them. */
 private const val HOOK_LIVE_WINDOW_MS = 24L * 60 * 60 * 1000
 
+/**
+ * Restart probe window (owner's LSPosed revocation test): the module pings
+ * within seconds of its hooks landing after a SystemUI restart. If no fresh
+ * heartbeat arrives within this window, the hook is NOT live — the card
+ * settles red right there instead of after a 24h staleness wait.
+ */
+private const val PROBE_WINDOW_MS = 12_000L
+
 /** One-time migration: snap a legacy slider value to the nearest option. */
 fun snapCopyKeep(ms: Long): Long =
     COPY_KEEP_OPTIONS.minBy { kotlin.math.abs(it - ms) }
@@ -231,13 +239,42 @@ fun SettingsScreen() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    /** Restart probe state: 0 = idle; otherwise the probe window [since, until]. */
+    var probeWindowSinceMs by remember { mutableStateOf(0L) }
+    var probeWindowUntilMs by remember { mutableStateOf(0L) }
+    val probeTicker = remember { mutableStateOf(0L) }
+
+    fun startRestartProbe() {
+        probeWindowSinceMs = System.currentTimeMillis()
+        probeWindowUntilMs = probeWindowSinceMs + PROBE_WINDOW_MS
+        probeTicker.value = probeWindowUntilMs // trigger recomposition loop
+        // Poll every ~3s: refresh the card as the fresh heartbeat lands or
+        // the window expires (12s) and the verdict settles red.
+        scope.launch {
+            while (System.currentTimeMillis() < probeWindowUntilMs) {
+                kotlinx.coroutines.delay(3000)
+                probeTicker.value = System.currentTimeMillis()
+            }
+            probeTicker.value = System.currentTimeMillis() // final settle
+        }
+    }
+
     // Hook state fresh-read per uiVersion (A2): a module share-event within
     // the last 10 minutes proves the hook is live (Vector 2.2's read-only
     // remote-prefs mean the module itself cannot write the heartbeat; the
     // app records it when the module's event arrives).
-    val hookActive = remember(uiVersion) {
-        prefs.hookActive &&
-            System.currentTimeMillis() - prefs.lastHookHeartbeat < HOOK_LIVE_WINDOW_MS
+    val hookActive = if (probeWindowUntilMs > 0L) {
+        // RESTART PROBE (owner's LSPosed-revocation test): right after a
+        // restart, liveness = a FRESH heartbeat within the probe window —
+        // the module pings within seconds of its hooks landing. Without
+        // permission no ping can arrive, so the card flips red in ~12s
+        // instead of waiting 24h for the old heartbeat to go stale.
+        prefs.lastHookHeartbeat >= probeWindowSinceMs
+    } else {
+        remember(uiVersion) {
+            prefs.hookActive &&
+                System.currentTimeMillis() - prefs.lastHookHeartbeat < HOOK_LIVE_WINDOW_MS
+        }
     }
 
     // Owner's planned LSPosed-revocation test: how long ago the module last
@@ -253,11 +290,18 @@ fun SettingsScreen() {
         scope.launch { snackbar.showSnackbar(msg) }
     }
 
+    /** Show the confirmation dialog instead of restarting directly. */
+    var showRestartDialog by remember { mutableStateOf(false) }
+
     fun restart() {
+        showRestartDialog = false
         restartSystemUi(ctx) { busy, msg ->
             restartBusy = busy
             msg?.let { showSnack(it) }
-            if (!busy) uiVersion++ // re-read hook status after the restart
+            if (!busy) {
+                uiVersion++ // re-read hook status after the restart
+                startRestartProbe() // owner's revocation test: 12s live verdict
+            }
         }
     }
 
@@ -274,11 +318,13 @@ fun SettingsScreen() {
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
                 actions = {
-                    // Owner: the ⋮ menu held exactly ONE action — replaced by
-                    // a plain reload icon (simpler, less busy top bar).
-                    IconButton(onClick = { restart() }, enabled = !restartBusy) {
+                    // Owner (revocation-test era): the icon asks FIRST — an
+                    // accidental tap must never restart SystemUI. The icon is
+                    // the more elegant Refresh (two smooth arcs) — the old
+                    // RestartAlt's asymmetric arrowhead "looked funny".
+                    IconButton(onClick = { showRestartDialog = true }, enabled = !restartBusy) {
                         Icon(
-                            Icons.Rounded.RestartAlt,
+                            Icons.Rounded.Refresh,
                             contentDescription = stringResource(
                                 R.string.settings_restart_systemui,
                             ),
@@ -461,6 +507,24 @@ fun SettingsScreen() {
             firstRunShown = true
             if (!(ctx as? SettingsActivity)?.hasRootAccess()!!) rootMissing = true
         }
+    }
+
+    if (showRestartDialog) {
+        AlertDialog(
+            onDismissRequest = { showRestartDialog = false },
+            title = { Text(stringResource(R.string.settings_restart_systemui)) },
+            text = { Text(stringResource(R.string.settings_restart_dialog_text)) },
+            confirmButton = {
+                TextButton(onClick = { restart() }, enabled = !restartBusy) {
+                    Text(stringResource(R.string.settings_restart_systemui))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestartDialog = false }) {
+                    Text(stringResource(R.string.settings_auto_dialog_cancel))
+                }
+            },
+        )
     }
 
     if (showOnboarding) {

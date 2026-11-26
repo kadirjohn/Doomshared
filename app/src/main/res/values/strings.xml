@@ -34,6 +34,7 @@
     <string name="status_active_label">Aktif</string>
     <string name="status_active_title">Hook çalışıyor</string>
     <string name="settings_restart_systemui">SystemUI\'yi yeniden başlat</string>
+    <string name="settings_restart_dialog_text">SystemUI ve IntentResolver yeniden başlatılacak. Ekran bir saniyeliğine tazelenir; kaydedilmemiş veri yok.</string>
     <string name="settings_restart_ok">SystemUI yeniden başlatıldı — modül taze yüklenir</string>
     <string name="settings_restart_failed">Yeniden başlatma başarısız: %1$s</string>
 
