@@ -175,16 +175,23 @@ fun snapCopyKeep(ms: Long): Long =
 /** Value formats on slider rows. */
 enum class SliderFormats { MS, SECONDS, PERCENT }
 
-/** Heartbeat age as a compact human string (for the revocation-test line). */
-fun formatHeartbeatAge(ms: Long): String {
+/**
+ * Heartbeat age as a compact human string (for the revocation-test line).
+ * Locale-aware units (owner caught "15 dk" on the English locale: the ages
+ * were hard-coded Turkish). English users now see "15 min", Turkish "15 dk".
+ */
+fun formatHeartbeatAge(ctx: android.content.Context, ms: Long): String {
+    val en = ctx.resources.configuration.locales[0].language == "en"
+    fun unit(min: String, hour: String) = if (en) min to hour else "dk" to "sa"
+    val (minUnit, hourUnit) = unit("min", "h")
     val minutes = ms / 60_000
     return when {
-        minutes < 1 -> "<1 dk"
-        minutes < 60 -> "$minutes dk"
+        minutes < 1 -> if (en) "<1 min" else "<1 dk"
+        minutes < 60 -> "$minutes $minUnit"
         else -> {
             val h = minutes / 60
             val m = minutes % 60
-            if (m == 0L) "$h sa" else "$h sa $m dk"
+            if (m == 0L) "$h $hourUnit" else "$h $hourUnit $m $minUnit"
         }
     }
 }
@@ -585,6 +592,7 @@ fun HookStatusCard(
     busy: Boolean,
     onRestart: () -> Unit,
 ) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     // Owner request: active = SUCCESS GREEN (not the monet primary), pending
     // = alert red — tuned pairs for BOTH light and dark adaptive themes
     // (M3-style container tones; light uses muted sage不通, dark uses deep
@@ -686,14 +694,16 @@ fun HookStatusCard(
                 // real time while permission is being pulled in Vector.
                 if (heartbeatAgeMs >= 0) {
                     Text(
-                        stringResource(R.string.status_heartbeat_age, formatHeartbeatAge(heartbeatAgeMs)),
+                        stringResource(
+                            R.string.status_heartbeat_age,
+                            formatHeartbeatAge(ctx, heartbeatAgeMs),
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                FilledTonalButton(onClick = onRestart, enabled = !busy) {
-                    Text(stringResource(R.string.settings_restart_systemui))
-                }
+                // Owner: no restart button in the green card — the top-bar
+                // Refresh icon (with its confirm dialog) already owns that.
             }
         }
     }
