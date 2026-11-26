@@ -26,10 +26,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.HourglassTop
@@ -83,6 +85,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.rotate
+import androidx.compose.animation.core.tween
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -158,23 +162,32 @@ private var firstRunShown = false
 /** How recent a module event proves the hook is live (A2): the ping is
  *  sent at every SystemUI/resolver injection — in practice after each
  *  restart — so a 24h window keeps the card truthful between them. */
-// Live-hook trust window. History: 24h PROVED dishonest in the owner's
-// revocation test — a disabled module left the card green for a day. But 10
-// minutes PROVED too strict in daily use: the owner resized the bubble in
-// settings, and with the last share older than 10 minutes the card read
-// "hook not connected" while the hook was live — the demo overlay does NOT
-// mint a new heartbeat (only a real module event does). 30 minutes keeps
-// the revocation test meaningful (Vector off + half an hour → red) without
-// false alarms inside one interactive sitting.
-private const val HOOK_LIVE_WINDOW_MS = 30L * 60 * 1000
 
 /**
- * Restart probe window (owner's LSPosed revocation test): the module pings
- * within seconds of its hooks landing after a SystemUI restart. If no fresh
- * heartbeat arrives within this window, the hook is NOT live — the card
- * settles red right there instead of after a 24h staleness wait.
+ * REAL-TIME hook probe (owner's design, replacing every staleness window):
+ * the app has root, so it asks the OS directly — is our module APK mapped
+ * into the RUNNING SystemUI process's address space right now? That is the
+ * definition of "hook is live": Vector injected us or it didn't. Measured
+ * live on the owner's device: two base.apk mappings present while hooked.
+ *
+ * Returns true (mapped), false (not mapped / systemui missing), or null
+ * when the probe could not run (no root) — caller then keeps the last
+ * verdict instead of guessing.
  */
-private const val PROBE_WINDOW_MS = 12_000L
+fun probeSystemUiHook(ctx: android.content.Context): Boolean? {
+    return runCatching {
+        val p = ProcessBuilder(
+            "su", "0", "sh", "-c",
+            "grep -c doomshared /proc/$(pidof com.android.systemui)/maps",
+        )
+            .redirectErrorStream(true)
+            .start()
+        val out = p.inputStream.bufferedReader().readText().trim()
+        p.waitFor()
+        if (p.exitValue() != 0) return null
+        (out.toIntOrNull() ?: 0) > 0
+    }.getOrNull()
+}
 
 /** One-time migration: snap a legacy slider value to the nearest option. */
 fun snapCopyKeep(ms: Long): Long =
@@ -183,26 +196,6 @@ fun snapCopyKeep(ms: Long): Long =
 /** Value formats on slider rows. */
 enum class SliderFormats { MS, SECONDS, PERCENT }
 
-/**
- * Heartbeat age as a compact human string (for the revocation-test line).
- * Locale-aware units (owner caught "15 dk" on the English locale: the ages
- * were hard-coded Turkish). English users now see "15 min", Turkish "15 dk".
- */
-fun formatHeartbeatAge(ctx: android.content.Context, ms: Long): String {
-    val en = ctx.resources.configuration.locales[0].language == "en"
-    fun unit(min: String, hour: String) = if (en) min to hour else "dk" to "sa"
-    val (minUnit, hourUnit) = unit("min", "h")
-    val minutes = ms / 60_000
-    return when {
-        minutes < 1 -> if (en) "<1 min" else "<1 dk"
-        minutes < 60 -> "$minutes $minUnit"
-        else -> {
-            val h = minutes / 60
-            val m = minutes % 60
-            if (m == 0L) "$h $hourUnit" else "$h $hourUnit $m $minUnit"
-        }
-    }
-}
 
 fun formatSlider(ctx: android.content.Context, value: Float, format: SliderFormats): String = when (format) {
     SliderFormats.MS -> ctx.getString(dev.kc4ca.doomshared.R.string.unit_ms, value.toInt())
@@ -254,58 +247,26 @@ fun SettingsScreen() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    /** Restart probe state: 0 = idle; otherwise the probe window [since, until]. */
-    var probeWindowSinceMs by remember { mutableStateOf(0L) }
-    var probeWindowUntilMs by remember { mutableStateOf(0L) }
-    val probeTicker = remember { mutableStateOf(0L) }
+    // ————————————————————————————————— real-time hook probe
+    // Owner's final design: NO staleness windows, NO heartbeat ages. The app
+    // has root — it asks the OS directly whether our module APK is mapped
+    // into the RUNNING SystemUI process right now. That IS "hook is live".
+    // Probe runs on every ON_RESUME and after each restart; while it is in
+    // flight the card keeps the previous verdict (null → keep last state).
+    var hookProbeResult by remember { mutableStateOf<Boolean?>(null) }
 
-    fun startRestartProbe() {
-        probeWindowSinceMs = System.currentTimeMillis()
-        probeWindowUntilMs = probeWindowSinceMs + PROBE_WINDOW_MS
-        probeTicker.value = probeWindowUntilMs // trigger recomposition loop
-        // Poll every ~3s: refresh the card as the fresh heartbeat lands or
-        // the window expires (12s) and the verdict settles red.
+    fun runHookProbe() {
         scope.launch {
-            while (System.currentTimeMillis() < probeWindowUntilMs) {
-                kotlinx.coroutines.delay(3000)
-                probeTicker.value = System.currentTimeMillis()
+            val fresh = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                probeSystemUiHook(ctx)
             }
-            probeTicker.value = System.currentTimeMillis() // final settle
+            if (fresh != null) hookProbeResult = fresh
         }
     }
 
-    // Hook state fresh-read per uiVersion (A2): a module share-event within
-    // the last 10 minutes proves the hook is live (Vector 2.2's read-only
-    // remote-prefs mean the module itself cannot write the heartbeat; the
-    // app records it when the module's event arrives).
-    val hookActive = if (probeWindowUntilMs > 0L) {
-        // RESTART PROBE (owner's LSPosed-revocation test): right after a
-        // restart, liveness = a FRESH heartbeat within the probe window —
-        // the module pings within seconds of its hooks landing. Without
-        // permission no ping can arrive, so the card flips red in ~12s
-        // instead of waiting 24h for the old heartbeat to go stale.
-        prefs.lastHookHeartbeat >= probeWindowSinceMs
-    } else {
-        // Owner's revocation test PROVED the 24h staleness window is a lie:
-        // with Vector fully disabled, an 18-minute-old heartbeat still read
-        // "hook running" on a fresh app open. While hooked, the module
-        // re-proves itself at every injection (SystemUI boot/restart,
-        // resolver spawn) — within seconds. A heartbeat older than the live
-        // window means NO new injection has happened since: red, honestly.
-        remember(uiVersion, probeTicker.value) {
-            prefs.hookActive &&
-                System.currentTimeMillis() - prefs.lastHookHeartbeat < HOOK_LIVE_WINDOW_MS
-        }
-    }
+    LaunchedEffect(uiVersion) { runHookProbe() }
 
-    // Owner's planned LSPosed-revocation test: how long ago the module last
-    // proved itself alive. While hooked, this barely moves; after the owner
-    // pulls Vector's permission, it visibly climbs minute by minute — the
-    // card becomes a live countdown instead of a 24h-delayed flip to red.
-    val heartbeatAgeMs = remember(uiVersion) {
-        if (prefs.lastHookHeartbeat == 0L) -1L
-        else System.currentTimeMillis() - prefs.lastHookHeartbeat
-    }
+    val hookActive = hookProbeResult ?: false
 
     fun showSnack(msg: String) {
         scope.launch { snackbar.showSnackbar(msg) }
@@ -327,8 +288,9 @@ fun SettingsScreen() {
             restartBusy = busy
             msg?.let { showSnack(it) }
             if (!busy) {
-                uiVersion++ // re-read hook status after the restart
-                startRestartProbe() // owner's revocation test: 12s live verdict
+                // SystemUI has re-spawned by the time the shell returns; the
+                // memory probe re-reads the truth directly.
+                runHookProbe()
             }
         }
     }
@@ -378,7 +340,6 @@ fun SettingsScreen() {
 
             HookStatusCard(
                 active = hookActive,
-                heartbeatAgeMs = heartbeatAgeMs,
                 busy = restartBusy,
                 onRestart = { restart() },
             )
@@ -609,11 +570,9 @@ fun SettingsScreen() {
 @Composable
 fun HookStatusCard(
     active: Boolean,
-    heartbeatAgeMs: Long = -1L,
     busy: Boolean,
     onRestart: () -> Unit,
 ) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     // Owner request: active = SUCCESS GREEN (not the monet primary), pending
     // = alert red — tuned pairs for BOTH light and dark adaptive themes
     // (M3-style container tones; light uses muted sage不通, dark uses deep
@@ -710,21 +669,11 @@ fun HookStatusCard(
                     Text(stringResource(R.string.settings_restart_systemui))
                 }
             } else {
-                // Heartbeat age line (owner's revocation test): tiny, muted —
-                // just enough to SEE the module's last proof of life age in
-                // real time while permission is being pulled in Vector.
-                if (heartbeatAgeMs >= 0) {
-                    Text(
-                        stringResource(
-                            R.string.status_heartbeat_age,
-                            formatHeartbeatAge(ctx, heartbeatAgeMs),
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                // Owner: no restart button in the green card — the top-bar
-                // Refresh icon (with its confirm dialog) already owns that.
+                // Owner: live probe replaced the heartbeat-age line — the
+                // memory-probe verdict is current BY CONSTRUCTION, so an age
+                // line ("module last signaled 1m ago") reads as noise.
+                // No restart button either: the top-bar Refresh icon
+                // (with its confirm dialog) owns that.
             }
         }
     }
@@ -773,14 +722,19 @@ fun Item(
 ) {
     val topShape = if (isGroupFirst) 24.dp else 4.dp
     val bottomShape = if (isGroupLast) 24.dp else 4.dp
+    val shape = RoundedCornerShape(topStart = topShape, topEnd = topShape,
+        bottomStart = bottomShape, bottomEnd = bottomShape)
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(topStart = topShape, topEnd = topShape,
-            bottomStart = bottomShape, bottomEnd = bottomShape),
+        shape = shape,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .then(if (isGroupFirst) Modifier else Modifier.padding(top = 2.dp))
+            // Clip BEFORE clickable so the ripple inherits the row's rounded
+            // shape (owner caught the hard rectangle ripple on the squircle
+            // permission rows — the unclipped clickable drew square bounds).
+            .clip(shape)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
     ) {
         if (column) {
@@ -1030,44 +984,58 @@ fun PermissionsSection(version: Int) {
                     style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    if (expanded) "\u25B2" else "\u25BC",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                // Material chevron instead of a text glyph (owner: the \u25BC
+                // character "looked bad and not native"); it also rotates
+                // with the expansion below.
+                Icon(
+                    Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.rotate(if (expanded) 180f else 0f),
                 )
             }
         }
-        if (!allGranted || expanded) {
-            perms.forEachIndexed { i, p ->
-                Item(
-                    icon = if (p.granted) Icons.Rounded.Check else Icons.Rounded.ErrorOutline,
-                    iconError = !p.granted,
-                    isGroupFirst = allGranted.not() && i == 0,
-                    isGroupLast = i == perms.lastIndex,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            p.title,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (p.granted) MaterialTheme.colorScheme.onSurface
-                            else MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    if (!p.granted) {
-                        TextButton(onClick = p.request) {
-                            Text(stringResource(R.string.settings_perm_grant))
+        // Smooth height transition (owner: the three permission rows
+        // "popped in instantly" \u2014 animate the reveal/collapse instead).
+        androidx.compose.animation.AnimatedVisibility(
+            visible = !allGranted || expanded,
+            enter = androidx.compose.animation.expandVertically(
+                animationSpec = tween(220),
+            ) + androidx.compose.animation.fadeIn(tween(220)),
+            exit = androidx.compose.animation.shrinkVertically(
+                animationSpec = tween(200),
+            ) + androidx.compose.animation.fadeOut(tween(160)),
+        ) {
+            Column {
+                perms.forEachIndexed { i, p ->
+                    Item(
+                        icon = if (p.granted) Icons.Rounded.Check else Icons.Rounded.ErrorOutline,
+                        iconError = !p.granted,
+                        isGroupFirst = allGranted.not() && i == 0,
+                        isGroupLast = i == perms.lastIndex,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                p.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (p.granted) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.error,
+                            )
                         }
-                    } else {
-                        Icon(
-                            Icons.Rounded.Check,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
+                        if (!p.granted) {
+                            TextButton(onClick = p.request) {
+                                Text(stringResource(R.string.settings_perm_grant))
+                            }
+                        } else {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             }
-        }
-        if (allGranted && expanded) {
-            // collapse affordance: tap the header again
         }
     }
 }
