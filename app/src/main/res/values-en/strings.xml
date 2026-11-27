@@ -90,11 +90,23 @@
     <string name="settings_auto_video">Auto-delete screen recordings</string>
     <string name="settings_full_auto_title">Rely on full auto mode</string>
     <string name="settings_full_auto_sub">Hide the delete button and rely solely on automatic deletion</string>
+    <string name="settings_full_auto_req_title">Select an auto-delete type first</string>
+    <string name="settings_full_auto_req_text">Pick at least one media type to use full auto mode.</string>
+    <string name="settings_full_auto_opt_shot">Screenshots</string>
+    <string name="settings_full_auto_opt_video">Screen recordings</string>
     <string name="settings_auto_dialog_title">Turn on auto-delete?</string>
     <string name="settings_auto_dialog_text_shot">Screenshots will be deleted automatically after sharing.</string>
     <string name="settings_auto_dialog_text_video">Screen recordings will be deleted automatically after sharing.</string>
     <string name="settings_auto_dialog_cancel">Cancel</string>
     <string name="settings_auto_dialog_enable">Turn on</string>
+
+    <!-- Shizuku advanced -->
+    <string name="settings_shizuku_adv_section">Advanced (Shizuku)</string>
+    <string name="settings_shizuku_rely_title">Rely on Shizuku</string>
+    <string name="settings_shizuku_rely_sub">Run silently via Shizuku daemon with no ongoing notification</string>
+    <string name="settings_shizuku_hide_notif_title">Hide notification</string>
+    <string name="settings_shizuku_hide_notif_sub">Foreground fallback — mute the watcher notification channel</string>
+    <string name="settings_shizuku_hide_notif_muted_sub">Foreground fallback · watcher notification muted</string>
 
     <!-- Permissions -->
     <string name="settings_perm_section">Permissions</string>

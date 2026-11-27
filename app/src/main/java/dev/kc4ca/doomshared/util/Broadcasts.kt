@@ -29,4 +29,11 @@ object Broadcasts {
 
     /** Redesign B5: set on the target-opened signal when the copy was served. */
     const val EXTRA_COPY_SERVED = "copy_served"
+
+    /** Notification-free Shizuku daemon wake-up broadcast. */
+    const val ACTION_WATCHER_SHARE_RESOLVED = "dev.kc4ca.doomshared.WATCHER_SHARE_RESOLVED"
+    const val EXTRA_IS_VIDEO = "is_video"
+    const val EXTRA_TARGET_PKG = "target_pkg"
+    const val EXTRA_VERIFY_OWNER = "verify_owner"
+    const val EXTRA_WATCHER_TOKEN = "watcher_token"
 }

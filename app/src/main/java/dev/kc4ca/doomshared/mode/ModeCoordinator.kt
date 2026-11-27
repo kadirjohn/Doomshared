@@ -1,19 +1,28 @@
 package dev.kc4ca.doomshared.mode
 
+import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.Settings
+import dev.kc4ca.doomshared.DoomsharedApp
 import dev.kc4ca.doomshared.settings.Prefs
 import dev.kc4ca.doomshared.settings.probeSystemUiHook
 import dev.kc4ca.doomshared.watcher.ShareWatcherService
+import dev.kc4ca.doomshared.watcher.ShizukuDaemonController
 import rikka.shizuku.Shizuku
 
 /**
  * Single lifecycle and health-check coordinator for all 3 capture modes.
  *
  * Strict isolation:
- * - Switching to LSPOSED immediately stops [ShareWatcherService].
- * - Switching to ROOT or SHIZUKU starts [ShareWatcherService] for that mode
- *   only; LSPosed is silenced via Gate 1 (remotePrefs) + Gate 2 (app receivers).
+ * - Switching to LSPOSED immediately stops BOTH [ShareWatcherService] and
+ *   [ShizukuDaemonController].
+ * - Switching to ROOT stops [ShizukuDaemonController] and runs [ShareWatcherService]
+ *   with `su 0`.
+ * - Switching to SHIZUKU runs EITHER the notification-free [ShizukuDaemonController]
+ *   (`shizukuDaemonMode == true`) OR the FGS fallback [ShareWatcherService]
+ *   (`shizukuDaemonMode == false`).
  * - Health checks NEVER invoke `su` when the active mode is SHIZUKU.
  */
 object ModeCoordinator {
@@ -35,12 +44,28 @@ object ModeCoordinator {
 
     const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
 
-    /** Apply the persisted [Prefs.captureMode] to background services. */
+    /** Apply the persisted [Prefs.captureMode] & Shizuku daemon preference. */
     fun apply(context: Context) {
         val appCtx = context.applicationContext
-        when (Prefs.get(appCtx).captureMode) {
-            CaptureMode.LSPOSED -> ShareWatcherService.stop(appCtx)
-            CaptureMode.ROOT, CaptureMode.SHIZUKU -> ShareWatcherService.start(appCtx)
+        val prefs = Prefs.get(appCtx)
+        when (prefs.captureMode) {
+            CaptureMode.LSPOSED -> {
+                ShareWatcherService.stop(appCtx)
+                ShizukuDaemonController.stop(appCtx)
+            }
+            CaptureMode.ROOT -> {
+                ShizukuDaemonController.stop(appCtx)
+                ShareWatcherService.start(appCtx)
+            }
+            CaptureMode.SHIZUKU -> {
+                if (prefs.shizukuDaemonMode) {
+                    ShareWatcherService.stop(appCtx)
+                    ShizukuDaemonController.ensureStarted(appCtx)
+                } else {
+                    ShizukuDaemonController.stop(appCtx)
+                    ShareWatcherService.start(appCtx)
+                }
+            }
         }
     }
 
@@ -50,15 +75,23 @@ object ModeCoordinator {
         val prefs = Prefs.get(appCtx)
         val previous = prefs.captureMode
         if (previous == mode) {
-            val state = ShareWatcherService.state.value
-            if (mode == CaptureMode.LSPOSED || (state.activeMode == mode && state.connected)) {
-                return
+            when (mode) {
+                CaptureMode.LSPOSED -> return
+                CaptureMode.ROOT -> {
+                    val state = ShareWatcherService.state.value
+                    if (state.activeMode == CaptureMode.ROOT && state.connected) return
+                }
+                CaptureMode.SHIZUKU -> {
+                    if (prefs.shizukuDaemonMode && ShizukuDaemonController.state.value.connected) return
+                    val state = ShareWatcherService.state.value
+                    if (!prefs.shizukuDaemonMode && state.activeMode == CaptureMode.SHIZUKU && state.connected) return
+                }
             }
         }
         prefs.captureMode = mode
         if (previous != mode) {
-            // Stop existing watcher cleanly before (re)starting for the new mode.
             ShareWatcherService.stop(appCtx)
+            ShizukuDaemonController.stop(appCtx)
         }
         apply(appCtx)
     }
@@ -84,8 +117,6 @@ object ModeCoordinator {
     }
 
     private fun probeRoot(context: Context): Health {
-        // Always probe `su 0 id` live so revoking root in KernelSU/Magisk is
-        // detected immediately even if an older logcat child is still open.
         val hasSu = runCatching {
             val p = ProcessBuilder("su", "0", "id").redirectErrorStream(true).start()
             val out = p.inputStream.bufferedReader().readText()
@@ -105,8 +136,6 @@ object ModeCoordinator {
             return Health.Active(detail = "UID 0")
         }
 
-        // Root is granted right now; ensure the watcher connects automatically
-        // without asking the user to press any retry/restart button.
         if (Prefs.get(context).captureMode == CaptureMode.ROOT) {
             ShareWatcherService.start(context)
         }
@@ -114,14 +143,17 @@ object ModeCoordinator {
     }
 
     private fun probeShizuku(context: Context): Health {
-        val state = ShareWatcherService.state.value
-        if (state.activeMode == CaptureMode.SHIZUKU && state.connected) {
-            val uidLabel = when (state.privilegedUid) {
-                2000 -> "ADB (UID 2000)"
-                0 -> "Root (UID 0)"
-                else -> "UID ${state.privilegedUid}"
+        val prefs = Prefs.get(context)
+        if (prefs.shizukuDaemonMode) {
+            val dState = ShizukuDaemonController.state.value
+            if (dState.connected && dState.daemonRunning) {
+                return Health.Active(detail = "Daemon · ${formatUid(dState.privilegedUid)}")
             }
-            return Health.Active(detail = uidLabel)
+        } else {
+            val state = ShareWatcherService.state.value
+            if (state.activeMode == CaptureMode.SHIZUKU && state.connected) {
+                return Health.Active(detail = formatUid(state.privilegedUid))
+            }
         }
 
         val installed = runCatching {
@@ -138,7 +170,22 @@ object ModeCoordinator {
         }.getOrDefault(false)
         if (!granted) return Health.Pending(PendingReason.SHIZUKU_PERMISSION_REQUIRED)
 
-        return Health.Pending(PendingReason.SHIZUKU_CONNECTING, state.detail)
+        // Binder alive + permission granted → ensure active Shizuku engine is started.
+        if (prefs.captureMode == CaptureMode.SHIZUKU) {
+            apply(context)
+        }
+        val detail = if (prefs.shizukuDaemonMode) {
+            ShizukuDaemonController.state.value.detail
+        } else {
+            ShareWatcherService.state.value.detail
+        }
+        return Health.Pending(PendingReason.SHIZUKU_CONNECTING, detail)
+    }
+
+    private fun formatUid(uid: Int): String = when (uid) {
+        2000 -> "ADB"
+        0 -> "Root"
+        else -> "UID $uid"
     }
 
     /**
@@ -147,9 +194,14 @@ object ModeCoordinator {
      */
     fun tryGrantManageMedia(context: Context): Boolean {
         val pkg = context.packageName
-        return when (Prefs.get(context).captureMode) {
+        val prefs = Prefs.get(context)
+        return when (prefs.captureMode) {
             CaptureMode.LSPOSED -> false
-            CaptureMode.SHIZUKU -> ShareWatcherService.grantManageMediaViaActiveTransport(pkg)
+            CaptureMode.SHIZUKU -> if (prefs.shizukuDaemonMode) {
+                ShizukuDaemonController.grantManageMedia(pkg)
+            } else {
+                ShareWatcherService.grantManageMediaViaActiveTransport(pkg)
+            }
             CaptureMode.ROOT -> {
                 if (ShareWatcherService.grantManageMediaViaActiveTransport(pkg)) return true
                 runCatching {
@@ -161,5 +213,22 @@ object ModeCoordinator {
                 }.getOrDefault(false)
             }
         }
+    }
+
+    /** True if the user muted the ongoing watcher notification channel in Android Settings. */
+    fun isWatcherChannelMuted(context: Context): Boolean = runCatching {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val ch = nm.getNotificationChannel(DoomsharedApp.CHANNEL_WATCHER)
+        ch != null && ch.importance == NotificationManager.IMPORTANCE_NONE
+    }.getOrDefault(false)
+
+    /** Open Android's system settings page directly for the watcher notification channel. */
+    fun openWatcherNotificationSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            putExtra(Settings.EXTRA_CHANNEL_ID, DoomsharedApp.CHANNEL_WATCHER)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
     }
 }

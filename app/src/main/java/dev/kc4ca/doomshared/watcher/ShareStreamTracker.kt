@@ -28,6 +28,7 @@ class ShareStreamTracker(
         val isVideo: Boolean,
         val userId: Int,
         val targetPackage: String,
+        val callerVerified: Boolean = true,
     )
 
     private data class PendingChooser(
@@ -226,6 +227,7 @@ class ShareStreamTracker(
                 isVideo = mimeType.startsWith("video/"),
                 userId = p.userId,
                 targetPackage = targetPkg,
+                callerVerified = p.callerPkg == SYSTEMUI_PACKAGE,
             ),
         )
     }

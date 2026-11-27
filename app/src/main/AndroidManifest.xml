@@ -121,6 +121,15 @@
             </intent-filter>
         </receiver>
 
+        <!-- Wake-up receiver for notification-free Shizuku daemon (authenticated by 128-bit token) -->
+        <receiver
+            android:name=".watcher.WatcherEventReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="dev.kc4ca.doomshared.WATCHER_SHARE_RESOLVED" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".cleanup.CleanupScheduler$SweepReceiver"
             android:exported="false" />

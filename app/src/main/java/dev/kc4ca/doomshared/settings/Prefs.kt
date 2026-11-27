@@ -105,6 +105,32 @@ class Prefs private constructor(ctx: Context) {
         get() = sp.getBoolean(KEY_DEBUG_LOGGING, false)
         set(v) = sp.edit().putBoolean(KEY_DEBUG_LOGGING, v).apply()
 
+    /**
+     * Shizuku mode: run watcher inside Shizuku's notification-free daemon
+     * process (no Foreground Service). Default ON.
+     */
+    var shizukuDaemonMode: Boolean
+        get() = sp.getBoolean(KEY_SHIZUKU_DAEMON_MODE, true)
+        set(v) = sp.edit().putBoolean(KEY_SHIZUKU_DAEMON_MODE, v).apply()
+
+    /**
+     * Shizuku fallback mode (Option 1): use Foreground Service with muted
+     * watcher notification channel. Mutually exclusive with [shizukuDaemonMode].
+     */
+    var shizukuHideNotifFallback: Boolean
+        get() = sp.getBoolean(KEY_SHIZUKU_HIDE_NOTIF, false)
+        set(v) = sp.edit().putBoolean(KEY_SHIZUKU_HIDE_NOTIF, v).apply()
+
+    /** Per-install random 128-bit secret authenticating Shizuku daemon broadcasts. */
+    val watcherToken: String
+        get() {
+            val existing = sp.getString(KEY_WATCHER_TOKEN, null)
+            if (!existing.isNullOrBlank()) return existing
+            val fresh = java.util.UUID.randomUUID().toString()
+            sp.edit().putString(KEY_WATCHER_TOKEN, fresh).apply()
+            return fresh
+        }
+
     companion object {
         /** MUST match the name the module opens with getRemotePreferences. */
         const val FILE_NAME = "doomshared_remote"
@@ -125,6 +151,9 @@ class Prefs private constructor(ctx: Context) {
         const val KEY_BUBBLE_BEFORE_FULL_AUTO = "bubble_before_full_auto"
         const val KEY_APP_LOCALE = "app_locale"
         const val KEY_DEBUG_LOGGING = "debug_logging_enabled"
+        const val KEY_SHIZUKU_DAEMON_MODE = "shizuku_daemon_mode"
+        const val KEY_SHIZUKU_HIDE_NOTIF = "shizuku_hide_notif_fallback"
+        const val KEY_WATCHER_TOKEN = "watcher_secret_token"
 
         @Volatile private var instance: Prefs? = null
 

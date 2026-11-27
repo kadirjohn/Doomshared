@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SettingsApplications
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -104,6 +107,7 @@ import dev.kc4ca.doomshared.bubble.HoldPanelView
 import dev.kc4ca.doomshared.mode.CaptureMode
 import dev.kc4ca.doomshared.mode.ModeCoordinator
 import dev.kc4ca.doomshared.watcher.ShareWatcherService
+import dev.kc4ca.doomshared.watcher.ShizukuDaemonController
 import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
 
@@ -275,22 +279,34 @@ fun SettingsScreen(
 
     // ---------------------------------------------------- state
     var captureMode by remember { mutableStateOf(prefs.captureMode) }
-    var fullAutoMode by remember { mutableStateOf(prefs.fullAutoMode) }
-    var bubbleMode by remember { mutableStateOf(if (prefs.fullAutoMode) false else prefs.bubbleManualMode) }
     var autoScreens by remember { mutableStateOf(prefs.autoScreenshots) }
     var autoVideo by remember { mutableStateOf(prefs.autoRecordings) }
+    var fullAutoMode by remember {
+        val valid = prefs.fullAutoMode && (prefs.autoScreenshots || prefs.autoRecordings)
+        if (prefs.fullAutoMode && !valid) {
+            prefs.fullAutoMode = false
+            prefs.bubbleManualMode = prefs.bubbleBeforeFullAuto
+        }
+        mutableStateOf(valid)
+    }
+    var bubbleMode by remember { mutableStateOf(if (fullAutoMode) false else prefs.bubbleManualMode) }
     var holdMs by remember { mutableStateOf(prefs.holdThresholdMs.toFloat()) }
     var bubbleTimeout by remember { mutableStateOf(prefs.bubbleTimeoutMs.toFloat()) }
     var panelScale by remember { mutableStateOf(prefs.panelScalePercent) }
     var iconScale by remember { mutableStateOf(prefs.iconScalePercent) }
     var copyKeepMs by remember { mutableStateOf(snapCopyKeep(prefs.copyKeepMs)) }
+    var shizukuDaemonMode by remember { mutableStateOf(prefs.shizukuDaemonMode) }
+    var shizukuHideNotif by remember {
+        mutableStateOf(if (prefs.shizukuDaemonMode) false else prefs.shizukuHideNotifFallback)
+    }
 
     // Restart via menu or status card (LSPosed mode only)
     var restartBusy by remember { mutableStateOf(false) }
 
-    // Auto-enable confirm dialogs (A8)
+    // Auto-enable confirm dialogs (A8) + full-auto prerequisite dialog
     var pendingAutoShot by remember { mutableStateOf(false) }
     var pendingAutoVideo by remember { mutableStateOf(false) }
+    var showFullAutoReqDialog by remember { mutableStateOf(false) }
 
     // Permissions re-read on every ON_RESUME (A9); mode health re-reads with it
     var uiVersion by remember { mutableStateOf(0) }
@@ -325,8 +341,9 @@ fun SettingsScreen(
         }
     }
 
-    // Live runtime state of the Root/Shizuku foreground watcher service.
+    // Live runtime state of the Root/Shizuku watchers (FGS & Daemon).
     val watcherState by ShareWatcherService.state.collectAsState()
+    val daemonState by ShizukuDaemonController.state.collectAsState()
 
     // Mode-isolated health probe (never calls `su` when SHIZUKU is selected).
     var modeHealth by remember {
@@ -344,7 +361,7 @@ fun SettingsScreen(
         }
     }
 
-    LaunchedEffect(uiVersion, captureMode, watcherState) {
+    LaunchedEffect(uiVersion, captureMode, watcherState, daemonState, shizukuDaemonMode) {
         runHealthProbe(captureMode)
     }
 
@@ -534,6 +551,15 @@ fun SettingsScreen(
             }
 
             Section(stringResource(R.string.settings_auto_section)) {
+                fun disableFullAutoIfEmpty(nextShot: Boolean, nextVideo: Boolean) {
+                    if (!nextShot && !nextVideo && fullAutoMode) {
+                        fullAutoMode = false
+                        prefs.fullAutoMode = false
+                        val restored = prefs.bubbleBeforeFullAuto
+                        bubbleMode = restored
+                        prefs.bubbleManualMode = restored
+                    }
+                }
                 ToggleRow(
                     icon = Icons.Rounded.PhotoLibrary,
                     iconError = true,
@@ -544,6 +570,7 @@ fun SettingsScreen(
                         else {
                             autoScreens = false
                             prefs.autoScreenshots = false
+                            disableFullAutoIfEmpty(false, autoVideo)
                         }
                     },
                     isGroupFirst = true,
@@ -559,12 +586,13 @@ fun SettingsScreen(
                         else {
                             autoVideo = false
                             prefs.autoRecordings = false
+                            disableFullAutoIfEmpty(autoScreens, false)
                         }
                     },
                     isGroupFirst = false,
                     isGroupLast = false,
                 )
-                // Copy-keep lives under Auto mode where it belongs mentally.
+                // Delay lives under Auto mode where it belongs mentally.
                 SegmentedItem(
                     ctx,
                     icon = Icons.Rounded.HourglassTop,
@@ -585,11 +613,15 @@ fun SettingsScreen(
                     checked = fullAutoMode,
                     onChecked = { enabled ->
                         if (enabled) {
-                            prefs.bubbleBeforeFullAuto = bubbleMode
-                            fullAutoMode = true
-                            prefs.fullAutoMode = true
-                            bubbleMode = false
-                            prefs.bubbleManualMode = false
+                            if (!autoScreens && !autoVideo) {
+                                showFullAutoReqDialog = true
+                            } else {
+                                prefs.bubbleBeforeFullAuto = bubbleMode
+                                fullAutoMode = true
+                                prefs.fullAutoMode = true
+                                bubbleMode = false
+                                prefs.bubbleManualMode = false
+                            }
                         } else {
                             fullAutoMode = false
                             prefs.fullAutoMode = false
@@ -627,6 +659,45 @@ fun SettingsScreen(
             )
 
             SettingsDebugLogs(version = uiVersion)
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = captureMode == CaptureMode.SHIZUKU,
+                enter = androidx.compose.animation.expandVertically(tween(220)) +
+                    androidx.compose.animation.fadeIn(tween(220)),
+                exit = androidx.compose.animation.shrinkVertically(tween(220)) +
+                    androidx.compose.animation.fadeOut(tween(180)),
+            ) {
+                ShizukuAdvancedSection(
+                    version = uiVersion,
+                    relyOnShizuku = shizukuDaemonMode,
+                    hideNotifFallback = shizukuHideNotif,
+                    onRelyChange = { enabled ->
+                        shizukuDaemonMode = enabled
+                        prefs.shizukuDaemonMode = enabled
+                        if (enabled) {
+                            shizukuHideNotif = false
+                            prefs.shizukuHideNotifFallback = false
+                        }
+                        ModeCoordinator.apply(ctx)
+                        runHealthProbe(CaptureMode.SHIZUKU)
+                    },
+                    onHideNotifChange = { enabled ->
+                        shizukuHideNotif = enabled
+                        prefs.shizukuHideNotifFallback = enabled
+                        if (enabled) {
+                            shizukuDaemonMode = false
+                            prefs.shizukuDaemonMode = false
+                            ModeCoordinator.apply(ctx)
+                            if (!ModeCoordinator.isWatcherChannelMuted(ctx)) {
+                                ModeCoordinator.openWatcherNotificationSettings(ctx)
+                            }
+                        } else {
+                            ModeCoordinator.apply(ctx)
+                        }
+                        runHealthProbe(CaptureMode.SHIZUKU)
+                    },
+                )
+            }
 
             Spacer(Modifier.size(24.dp))
         }
@@ -714,6 +785,30 @@ fun SettingsScreen(
                 pendingAutoVideo = false
             },
             onDismiss = { pendingAutoVideo = false },
+        )
+    }
+
+    if (showFullAutoReqDialog) {
+        FullAutoRequireDialog(
+            onConfirm = { pickShot, pickVideo ->
+                if (pickShot) {
+                    autoScreens = true
+                    prefs.autoScreenshots = true
+                }
+                if (pickVideo) {
+                    autoVideo = true
+                    prefs.autoRecordings = true
+                }
+                if (pickShot || pickVideo) {
+                    prefs.bubbleBeforeFullAuto = bubbleMode
+                    fullAutoMode = true
+                    prefs.fullAutoMode = true
+                    bubbleMode = false
+                    prefs.bubbleManualMode = false
+                }
+                showFullAutoReqDialog = false
+            },
+            onDismiss = { showFullAutoReqDialog = false },
         )
     }
 }
@@ -1333,6 +1428,130 @@ fun AutoEnableDialog(text: String, onConfirm: () -> Unit, onDismiss: () -> Unit)
             }
         },
     )
+}
+
+@Composable
+fun FullAutoRequireDialog(
+    onConfirm: (screenshots: Boolean, recordings: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var pickShot by remember { mutableStateOf(false) }
+    var pickVideo by remember { mutableStateOf(false) }
+    val canConfirm = pickShot || pickVideo
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                Icons.Rounded.VisibilityOff,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+            )
+        },
+        title = { Text(stringResource(R.string.settings_full_auto_req_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    stringResource(R.string.settings_full_auto_req_text),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { pickShot = !pickShot },
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = pickShot, onCheckedChange = { pickShot = it })
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            stringResource(R.string.settings_full_auto_opt_shot),
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { pickVideo = !pickVideo },
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = pickVideo, onCheckedChange = { pickVideo = it })
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            stringResource(R.string.settings_full_auto_opt_video),
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(pickShot, pickVideo) },
+                enabled = canConfirm,
+            ) {
+                Text(stringResource(R.string.settings_auto_dialog_enable))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.settings_auto_dialog_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+fun ShizukuAdvancedSection(
+    version: Int,
+    relyOnShizuku: Boolean,
+    hideNotifFallback: Boolean,
+    onRelyChange: (Boolean) -> Unit,
+    onHideNotifChange: (Boolean) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val channelMuted = remember(version, hideNotifFallback) {
+        ModeCoordinator.isWatcherChannelMuted(ctx)
+    }
+
+    Section(stringResource(R.string.settings_shizuku_adv_section)) {
+        ToggleRow(
+            icon = Icons.Rounded.Bolt,
+            title = stringResource(R.string.settings_shizuku_rely_title),
+            subtitle = stringResource(R.string.settings_shizuku_rely_sub),
+            checked = relyOnShizuku,
+            enabled = !hideNotifFallback,
+            onChecked = onRelyChange,
+            isGroupFirst = true,
+            isGroupLast = false,
+        )
+        ToggleRow(
+            icon = Icons.Rounded.NotificationsOff,
+            title = stringResource(R.string.settings_shizuku_hide_notif_title),
+            subtitle = stringResource(
+                if (hideNotifFallback && channelMuted) R.string.settings_shizuku_hide_notif_muted_sub
+                else R.string.settings_shizuku_hide_notif_sub,
+            ),
+            checked = hideNotifFallback,
+            enabled = !relyOnShizuku,
+            onChecked = onHideNotifChange,
+            isGroupFirst = false,
+            isGroupLast = true,
+        )
+    }
 }
 
 // ------------------------------------------------------------ A9: permissions

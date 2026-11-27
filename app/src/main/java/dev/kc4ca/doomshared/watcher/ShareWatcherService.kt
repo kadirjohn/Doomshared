@@ -52,9 +52,12 @@ class ShareWatcherService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val selectedMode = Prefs.get(this).captureMode
-        if (selectedMode == CaptureMode.LSPOSED) {
-            Log.i(TAG, "stopping watcher: active mode is LSPOSED")
+        val prefs = Prefs.get(this)
+        val selectedMode = prefs.captureMode
+        if (selectedMode == CaptureMode.LSPOSED ||
+            (selectedMode == CaptureMode.SHIZUKU && prefs.shizukuDaemonMode)
+        ) {
+            Log.i(TAG, "stopping FGS watcher: mode=$selectedMode daemon=${prefs.shizukuDaemonMode}")
             teardownTransport()
             stopSelf()
             return START_NOT_STICKY
@@ -92,7 +95,7 @@ class ShareWatcherService : Service() {
             snapshotGrants = {
                 UriPermissionsParser.parse(newTransport.dumpActivityPermissions())
             },
-            isSystemUiOwnedMedia = { uri -> isSystemUiOwnedMedia(uri) },
+            isSystemUiOwnedMedia = { uri -> MediaStoreOwnerCheck.isSystemUiOwnedMedia(this, uri) },
             onShareResolved = { resolved -> deliverResolvedShare(mode, resolved) },
             log = { msg -> Log.i(TAG, "[${mode.logTag}] $msg") },
         )
@@ -164,40 +167,6 @@ class ShareWatcherService : Service() {
             targetPackage = resolved.targetPackage,
         )
     }
-
-    /**
-     * Secondary verification when `sysui_multi_action` caller hasn't arrived
-     * yet (e.g. very fast user tap or OEM ROM): checks if the exact MediaStore
-     * row is owned by `com.android.systemui` (both AOSP screenshots and screen
-     * recordings carry `owner_package_name = com.android.systemui`).
-     */
-    private fun isSystemUiOwnedMedia(uriString: String): Boolean = runCatching {
-        val uri = Uri.parse(uriString)
-        contentResolver.query(
-            uri,
-            arrayOf(
-                MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
-                MediaStore.MediaColumns.RELATIVE_PATH,
-                MediaStore.MediaColumns.DATE_ADDED,
-            ),
-            null, null, null,
-        )?.use { c ->
-            if (!c.moveToFirst()) return@use false
-            val owner = c.getString(0)
-            if (owner == ShareStreamTracker.SYSTEMUI_PACKAGE) return@use true
-            // Some OEMs store screenshots without OWNER_PACKAGE_NAME set to
-            // systemui; accept only freshly created items (<= 120s) inside
-            // Pictures/Screenshots/ or Movies/Screenrecords/ when owner is null.
-            if (owner.isNullOrBlank()) {
-                val relPath = c.getString(1).orEmpty().lowercase()
-                val dateAddedSec = c.getLong(2)
-                val ageSec = (System.currentTimeMillis() / 1000L) - dateAddedSec
-                val isCaptureDir = relPath.contains("screenshot") || relPath.contains("screenrecord")
-                return@use isCaptureDir && ageSec in -5..120
-            }
-            false
-        } ?: false
-    }.getOrDefault(false)
 
     private fun promoteForeground(mode: CaptureMode) {
         val openSettings = PendingIntent.getActivity(
