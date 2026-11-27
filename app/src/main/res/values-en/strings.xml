@@ -102,7 +102,7 @@
 
     <!-- Shizuku advanced -->
     <string name="settings_shizuku_adv_section">Advanced (Shizuku)</string>
-    <string name="settings_shizuku_rely_title">Rely on Shizuku</string>
+    <string name="settings_shizuku_rely_title">Let Shizuku keep the app alive in the background</string>
     <string name="settings_shizuku_rely_sub">Run silently via Shizuku daemon with no ongoing notification</string>
     <string name="settings_shizuku_hide_notif_title">Hide notification</string>
     <string name="settings_shizuku_hide_notif_sub">Foreground fallback — mute the watcher notification channel</string>

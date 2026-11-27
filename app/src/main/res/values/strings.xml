@@ -98,7 +98,7 @@
 
     <!-- Shizuku advanced -->
     <string name="settings_shizuku_adv_section">Gelişmiş (Shizuku)</string>
-    <string name="settings_shizuku_rely_title">Shizuku\'ya güven</string>
+    <string name="settings_shizuku_rely_title">Uygulamanın arka planda kapanmamasını Shizuku\'yla sağla</string>
     <string name="settings_shizuku_rely_sub">Bildirimsiz Shizuku daemon\'u ile sessizce çalış</string>
     <string name="settings_shizuku_hide_notif_title">Bildirim gösterme</string>
     <string name="settings_shizuku_hide_notif_sub">Ön plan yedeği — izleyici bildirim kanalını kapat</string>
