@@ -8,10 +8,17 @@ PKG="dev.kc4ca.doomshared"
 PROJ_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 ADB="$SDK/platform-tools/adb"
-GRADLE_BIN="${GRADLE_BIN:-/Users/kc4ca/.gradle/wrapper/dists/gradle-8.13-bin/5xuhj0ry160q40clulazy9h7d/gradle-8.13/bin/gradle}"
+GRADLE_BIN="${GRADLE_BIN:-$HOME/.gradle/wrapper/dists/gradle-8.13-bin/5xuhj0ry160q40clulazy9h7d/gradle-8.13/bin/gradle}"
 CLI="/data/adb/modules/zygisk_vector/cli"
 
-export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
+# Gradle 8.13 Java 25 ile çöker (Android Studio JBR'ı artık 25) — JDK 17'ye ihtiyaç duyar.
+if [[ -z "${JAVA_HOME:-}" || ! -x "${JAVA_HOME:-}/bin/java" ]]; then
+  for _jdk in "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" \
+              "/usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" \
+              "$(/usr/libexec/java_home -v 17 2>/dev/null || true)"; do
+    [[ -x "$_jdk/bin/java" ]] && export JAVA_HOME="$_jdk" && break
+  done
+fi
 
 step() { printf '\n▸ %s\n' "$*"; }
 
